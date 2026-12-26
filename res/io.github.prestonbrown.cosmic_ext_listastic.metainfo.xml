@@ -61,6 +61,11 @@
   </provides>
 
   <releases>
+    <release version="0.1.1" date="2026-12-26">
+      <description>
+        <p>Undo after a delete, and moving a repeating reminder, keep the dates you had changed.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-26">
       <description>
         <p>First version.</p>

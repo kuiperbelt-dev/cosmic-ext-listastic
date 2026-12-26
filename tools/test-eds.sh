@@ -3,4 +3,4 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export CCACHE_DISABLE=1
-exec cargo test --features rig --test eds_rig --test series_rig --test writes_rig "$@" -- --test-threads=1
+exec cargo test --features rig --test dates_rig --test eds_rig --test series_rig --test writes_rig "$@" -- --test-threads=1

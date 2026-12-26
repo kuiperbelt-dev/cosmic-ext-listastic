@@ -1,5 +1,9 @@
 # Listastic changelog
 
+## 0.1.1 (2026-12-26)
+
+- Undo after deleting a repeating reminder or its list, and moving one to another list, keep the dates you had changed.
+
 ## 0.1.0 (2026-12-26)
 
 - To-do lists with due dates, repeats, priorities, flags, notes, sections and one level of subtasks.

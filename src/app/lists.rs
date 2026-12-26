@@ -228,12 +228,14 @@ impl App {
         self.worker.submit(What::ListUndo, move |s| {
             let id = s.create_list(&d.list.name, d.list.color.as_deref())?;
             s.set_list_sections(&id, &d.list.sections)?;
+            // One that cannot be stored whole does not keep the others from coming back.
+            let mut saved = Ok(());
             for t in &d.tasks {
                 let mut t = t.clone();
                 t.list = id.clone();
-                s.save(&t)?;
+                saved = saved.and(s.save(&t));
             }
-            Ok(Output::List(id))
+            saved.map(|()| Output::List(id))
         });
         self.worker.reload();
         self.set_selected(None);

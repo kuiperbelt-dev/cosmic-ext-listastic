@@ -34,6 +34,8 @@ impl From<std::io::Error> for StoreError {
 pub const CHANGED: &str = "changed";
 /// The error of a change to a task that is no longer in its list.
 pub const GONE: &str = "gone";
+/// The error of a move to a list that cannot keep the single dates a repeating task had changed. Nothing was moved.
+pub const CHANGED_DATES: &str = "changed-dates";
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 

@@ -1,3 +1,10 @@
+cosmic-ext-listastic (0.1.1) unstable; urgency=medium
+
+  * Undo after a delete, and moving a repeating reminder, keep the dates that
+    were changed.
+
+ -- Preston Brown <7024735+prestonbrown@users.noreply.github.com>  Sat, 26 Dec 2026 12:30:00 -0500
+
 cosmic-ext-listastic (0.1.0) unstable; urgency=medium
 
   * First version.

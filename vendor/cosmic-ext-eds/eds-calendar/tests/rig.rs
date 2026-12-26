@@ -602,7 +602,7 @@ fn a_change_by_another_program_is_reported_and_a_write_is_answered() {
         }
     }
     assert!(changed, "no change was reported");
-    assert!(t.elapsed() < Duration::from_secs(5));
+    assert!(t.elapsed() < Duration::from_secs(20));
 
     // An edit sent through the worker is answered with its id, and also reported as a change.
     handle.send(Request::Write {

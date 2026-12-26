@@ -1,6 +1,6 @@
 [package]
 name = "cosmic-ext-listastic"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Reminders and to-do app for the COSMIC desktop"
@@ -38,6 +38,10 @@ rig = ["eds-calendar/rig"]
 
 [dev-dependencies]
 tempfile = "3"
+
+[[test]]
+name = "dates_rig"
+required-features = ["rig"]
 
 [[test]]
 name = "eds_rig"

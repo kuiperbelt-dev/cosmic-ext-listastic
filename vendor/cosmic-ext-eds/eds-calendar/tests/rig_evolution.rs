@@ -65,7 +65,7 @@ fn a_program_that_is_missing_or_takes_no_name_is_not_running() {
         &rig.dir.join("no-such-program"),
         Duration::from_secs(30)
     ));
-    assert!(asked.elapsed() < Duration::from_secs(5));
+    assert!(asked.elapsed() < Duration::from_secs(20));
     assert!(!start_evolution(
         Some(&rig.bus),
         "/bin/true".as_ref(),

@@ -82,6 +82,40 @@ fn unfold(text: &str) -> Vec<String> {
     lines
 }
 
+/// The stored text of one changed date of a repeating task, ready to be stored with the task again: under the `uid`
+/// and `parent` the task has now, and without the version a server gave the object it was part of.
+pub fn restored_date(stored: &str, uid: &str, parent: Option<&str>) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for line in unfold(stored) {
+        let head = line.split(':').next().unwrap_or_default();
+        let name = head.split(';').next().unwrap_or_default();
+        let line = match name {
+            "BEGIN" => {
+                depth += 1;
+                line
+            }
+            "END" => {
+                depth -= 1;
+                line
+            }
+            "X-EVOLUTION-CALDAV-ETAG" => continue,
+            // An alarm has a UID of its own.
+            "UID" if depth == 1 => format!("UID:{uid}"),
+            "RELATED-TO" if !head.contains("=CHILD") && !head.contains("=SIBLING") => {
+                match parent {
+                    Some(parent) => format!("{head}:{parent}"),
+                    None => continue,
+                }
+            }
+            _ => line,
+        };
+        out.push_str(&line);
+        out.push_str("\r\n");
+    }
+    out
+}
+
 fn parse_line(line: &str) -> Option<Prop> {
     let mut in_quotes = false;
     let mut name_end = None;
@@ -1222,5 +1256,24 @@ TRIGGER;RELATED=START:-PT15M\r\nEND:VALARM\r\n",
                 .title,
             "x"
         );
+    }
+}
+
+#[cfg(test)]
+mod restored_date_tests {
+    use super::restored_date;
+
+    #[test]
+    fn a_changed_date_goes_back_under_the_uid_and_parent_its_task_has_now() {
+        let stored = "BEGIN:VTODO\r\nUID:water-as-it-was-se\r\n nt\r\nRECURRENCE-ID;VALUE=DATE:20270315\r\n\
+X-EVOLUTION-CALDAV-ETAG:\"7\"\r\nRELATED-TO;RELTYPE=PARENT:trip\r\nBEGIN:VALARM\r\nUID:bell\r\n\
+END:VALARM\r\nEND:VTODO\r\n";
+        assert_eq!(
+            restored_date(stored, "g-12", Some("g-7")),
+            "BEGIN:VTODO\r\nUID:g-12\r\nRECURRENCE-ID;VALUE=DATE:20270315\r\n\
+RELATED-TO;RELTYPE=PARENT:g-7\r\nBEGIN:VALARM\r\nUID:bell\r\nEND:VALARM\r\nEND:VTODO\r\n"
+        );
+        let alone = restored_date(stored, "g-12", None);
+        assert!(!alone.contains("RELATED-TO"), "{alone}");
     }
 }

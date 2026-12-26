@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::worker::What;
-use reminders_core::store::{CHANGED, GONE};
+use reminders_core::store::{CHANGED, CHANGED_DATES, GONE};
 
 /// What each reminder was when the store last told of it or was last sent it, by UID.
 pub(super) type Known = HashMap<String, Reminder>;
@@ -22,6 +22,7 @@ pub(super) fn failed_text(what: What, error: &str) -> String {
         (What::Undo, CHANGED | GONE) => fl!("undo-changed"),
         (What::Delete, CHANGED) => fl!("delete-changed"),
         (_, CHANGED) => fl!("save-changed"),
+        (_, CHANGED_DATES) => fl!("move-changed-dates"),
         (_, GONE) => fl!("save-gone"),
         _ => fl!("save-failed"),
     }
@@ -110,5 +111,19 @@ impl App {
         }
         self.sync_edit_text();
         self.sync_notes();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_move_refused_for_the_changed_dates_says_so() {
+        assert_eq!(
+            failed_text(What::Move, CHANGED_DATES),
+            "Not moved. That list can't keep the dates you changed."
+        );
+        assert_eq!(failed_text(What::Move, "io"), fl!("save-failed"));
     }
 }

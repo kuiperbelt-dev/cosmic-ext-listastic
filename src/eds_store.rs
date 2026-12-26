@@ -24,7 +24,7 @@ use reminders_core::change::{Change, is_still};
 use reminders_core::extras::Stamp;
 use reminders_core::ical;
 use reminders_core::store::{
-    CHANGED, GONE, LOCAL_ACCOUNT, Result, StoreError, check_writable, stamped,
+    CHANGED, CHANGED_DATES, GONE, LOCAL_ACCOUNT, Result, StoreError, check_writable, stamped,
 };
 use reminders_core::{Caps, Due, Extras, ListId, Renamed, Task, TaskList, TaskStore, is_entry};
 
@@ -51,6 +51,11 @@ fn error(what: &str, e: eds_calendar::Error) -> StoreError {
     StoreError(format!("{what}: {e}"))
 }
 
+/// Whether this is one date of a repeating task that was changed by itself, not the series.
+fn is_changed_date(t: &Task) -> bool {
+    t.extra_props.iter().any(|p| p.name == "RECURRENCE-ID")
+}
+
 /// The tasks of one list read from EDS, with what this computer kept for them put back. Sorted by UID.
 /// Returns the tasks and how many texts could not be read.
 fn parse_tasks(
@@ -65,7 +70,7 @@ fn parse_tasks(
         .filter_map(|r| match ical::parse_todo(&r.ics) {
             // A moved or changed single occurrence of a repeating task belongs to its series: the row is
             // the series, and the occurrence is left as EDS keeps it.
-            Ok(t) if t.extra_props.iter().any(|p| p.name == "RECURRENCE-ID") => None,
+            Ok(t) if is_changed_date(&t) => None,
             Ok(mut t) => {
                 t.list = source.to_string();
                 if t.uid.is_empty() {
@@ -93,6 +98,12 @@ fn caps_of(source: &Source, writable: bool) -> Caps {
         return if writable { caps } else { caps.read_only() };
     }
     Caps::for_backend(&source.backend, writable)
+}
+
+/// Whether a list keeps a single date of a repeating task that differs from its series. Google's keeps no repeat,
+/// and Microsoft To Do has no such dates.
+fn keeps_dates(source: &Source, caps: &Caps) -> bool {
+    caps.repeat && source.backend != "microsoft365"
 }
 
 /// A list's source UID and what reading it gave.
@@ -432,6 +443,9 @@ pub struct EdsStore {
     changed: async_channel::Sender<()>,
     /// The new tasks that could not be stored.
     uncreated: HashSet<String>,
+    /// The changed single dates of repeating tasks deleted alone or with their list, by UID, until the task is
+    /// created again. Held in memory only.
+    deleted_dates: HashMap<String, Vec<String>>,
     /// Keeps the copy for the next start; the window's store has one.
     saver: Option<copy::Saver>,
     /// Its thread ends when the store is dropped.
@@ -516,6 +530,7 @@ impl EdsStore {
             changes,
             changed: tx,
             uncreated: HashSet::new(),
+            deleted_dates: HashMap::new(),
             saver,
             handle,
         })
@@ -789,8 +804,17 @@ impl TaskStore for EdsStore {
     }
 
     fn delete(&mut self, task: &Task) -> Result<()> {
-        let kept = self.lock().extras.clone();
-        self.remove(task, true, &kept)
+        let (kept, uid) = {
+            let m = self.lock();
+            (m.extras.clone(), m.resolved(task).uid)
+        };
+        let dates = self.remove(task, true, &kept)?;
+        if dates.is_empty() {
+            self.deleted_dates.remove(&uid);
+        } else {
+            self.deleted_dates.insert(uid, dates);
+        }
+        Ok(())
     }
 
     /// The same task is in both lists for a moment, so what was kept for it stays.
@@ -803,7 +827,21 @@ impl TaskStore for EdsStore {
         let before = self.lock().extras.clone();
         // The one in the new list is made from `old`.
         self.check_still(old, &before)?;
+        let dates = self.changed_dates(old)?;
+        if !dates.is_empty() {
+            let (target, caps) = self.writable(&moved.list)?;
+            if !keeps_dates(&target, &caps) {
+                return Err(StoreError(CHANGED_DATES.into()));
+            }
+        }
         self.save(moved)?;
+        if !dates.is_empty() {
+            let copy = self.lock().resolved(moved);
+            if let Err(e) = self.put_dates(&copy, &dates) {
+                self.take_back(moved, old, &before)?;
+                return Err(e);
+            }
+        }
         let Err(e) = self.remove(old, false, &before) else {
             return Ok(());
         };
@@ -815,10 +853,7 @@ impl TaskStore for EdsStore {
             .read_tasks(&source)
             .is_ok_and(|r| r.todos.iter().any(|t| t.uid == old.uid));
         if still_there {
-            let kept = self.lock().extras.clone();
-            self.remove(moved, true, &kept)?;
-            self.lock()
-                .change_extras(|x| x.restore(&old.uid, &before))?;
+            self.take_back(moved, &old, &before)?;
         }
         Err(e)
     }
@@ -856,9 +891,21 @@ impl TaskStore for EdsStore {
 
     fn delete_list(&mut self, list: &str) -> Result<()> {
         let source = self.lock().source(list)?;
+        // Read first: without the changed dates the list could not be put back whole.
+        let read = self
+            .client
+            .read_tasks(&source)
+            .map_err(|e| error("read changed dates", e))?;
         self.client
             .remove_task_list(&source)
             .map_err(|e| error("delete list", e))?;
+        let mut dates: HashMap<String, Vec<String>> = HashMap::new();
+        for r in read.todos {
+            if ical::parse_todo(&r.ics).is_ok_and(|t| is_changed_date(&t)) {
+                dates.entry(r.uid).or_default().push(r.ics);
+            }
+        }
+        self.deleted_dates.extend(dates);
         self.refresh_sources()
     }
 
@@ -934,6 +981,7 @@ impl EdsStore {
             }
         };
         self.uncreated.remove(&task.uid);
+        let sent_uid = t.uid.clone();
         let mut m = self.lock();
         m.wrote(&t.list);
         if given != t.uid {
@@ -943,11 +991,16 @@ impl EdsStore {
             let _ = self.changed.try_send(());
         }
         // The series may now show other than the window does.
+        let created = t.clone();
         if m.put_saved(t) {
             let _ = self.changed.try_send(());
         }
         drop(m);
         self.keep();
+        if let Some(dates) = self.deleted_dates.get(&sent_uid).cloned() {
+            self.put_dates(&created, &dates)?;
+            self.deleted_dates.remove(&sent_uid);
+        }
         Ok(())
     }
 
@@ -1025,9 +1078,47 @@ impl EdsStore {
         error(what, e)
     }
 
+    /// The single dates of a repeating task that were changed by themselves, as its list holds them.
+    fn changed_dates(&mut self, task: &Task) -> Result<Vec<String>> {
+        let task = self.lock().resolved(task);
+        let (source, _) = self.writable(&task.list)?;
+        self.client
+            .task_dates(&source, &task.uid)
+            .map_err(|e| error("read changed dates", e))
+    }
+
+    /// Stores `dates` with `task`, which was just created, and fails unless its list then holds all of them.
+    fn put_dates(&mut self, task: &Task, dates: &[String]) -> Result<()> {
+        let (source, _) = self.writable(&task.list)?;
+        let texts: Vec<String> = dates
+            .iter()
+            .map(|d| ical::restored_date(d, &task.uid, task.parent.as_deref()))
+            .collect();
+        self.client
+            .restore_task_dates(&source, &texts)
+            .map_err(|e| error("save changed dates", e))?;
+        let held = self
+            .client
+            .task_dates(&source, &task.uid)
+            .map_err(|e| error("read changed dates", e))?;
+        if held.len() < dates.len() {
+            return Err(StoreError("the changed dates were not stored".into()));
+        }
+        Ok(())
+    }
+
+    /// Removes the copy a move made, and keeps for `old` what was kept `before`.
+    fn take_back(&mut self, copy: &Task, old: &Task, before: &Extras) -> Result<()> {
+        let kept = self.lock().extras.clone();
+        self.remove(copy, true, &kept)?;
+        let uid = self.lock().resolved(old).uid;
+        self.lock().change_extras(|x| x.restore(&uid, before))
+    }
+
     /// Removes a task from its list, if it is still as `task` says; `kept` is what is kept for it. `forget` also drops
-    /// that.
-    fn remove(&mut self, task: &Task, forget: bool, kept: &Extras) -> Result<()> {
+    /// that. Returns the changed dates that went with it; when they cannot be read, nothing is removed.
+    fn remove(&mut self, task: &Task, forget: bool, kept: &Extras) -> Result<Vec<String>> {
+        let mut dates = Ok(Vec::new());
         let task = self.lock().resolved(task);
         // Removing a series' entry ends the series; no server has heard of it.
         if !is_entry(&task.uid) {
@@ -1036,8 +1127,14 @@ impl EdsStore {
             let r = self.client.remove_task_if(&source, &task.uid, &mut |now| {
                 let still = is_still(&task, now, kept, &caps, &Local);
                 found = (!still).then(|| now.to_string());
-                still
+                if still {
+                    dates = self.client.task_dates(&source, &task.uid);
+                }
+                still && dates.is_ok()
             });
+            if let Err(e) = &dates {
+                return Err(error("read changed dates", e.clone()));
+            }
             r.map_err(|e| self.refused("delete", &task, found, e))?;
         }
         let mut m = self.lock();
@@ -1050,7 +1147,7 @@ impl EdsStore {
         }
         drop(m);
         self.keep();
-        Ok(())
+        Ok(dates.unwrap_or_default())
     }
 
     /// Reads the registry again after this program changed a list, so the copy shows what EDS stored.

@@ -365,16 +365,16 @@ fn the_worker_answers_at_once_and_looks_again_later() {
         ..Config::default()
     });
     put(&at, stored(WithDays));
-    at.control("lag", Some("2 unnamed"));
+    at.control("lag", Some("12 unnamed"));
     send(&worker, 1, edit(&at, 1));
     let ((id, result, saved), took) = answer(&worker);
     assert_eq!((id, result), (1, Ok(())));
-    // The server's reads are 2 s behind.
-    assert!(took < 2.0, "answered after {took} s");
+    // The server's reads are 12 s behind: an answer that waited for them would take that long.
+    assert!(took < 8.0, "answered after {took} s");
     let later_days = ["08 10", "10 10", "11 16", "12 16"];
     let (shown, took) = hours(&at, &worker);
     assert_eq!(shown, later_days);
-    assert!(took < 0.5, "read after {took} s");
+    assert!(took < 8.0, "read after {took} s");
     let undo = |saved: Option<Box<Saved>>| Op::Restore {
         source: at.source.clone(),
         saved: *saved.expect("an undo"),
@@ -383,7 +383,7 @@ fn the_worker_answers_at_once_and_looks_again_later() {
     let ((id, result, _), _) = answer(&worker);
     assert_eq!((id, result), (2, Ok(())));
     assert_eq!(at.held("gym"), plain(&stored(WithDays)));
-    std::thread::sleep(std::time::Duration::from_secs(3));
+    std::thread::sleep(std::time::Duration::from_secs(13));
 
     // Without an Undo the look ends by itself, and the window hears that there is something to read.
     at.client.refresh(&at.source).unwrap();

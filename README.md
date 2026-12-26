@@ -21,11 +21,11 @@ The [manual](docs/MANUAL.md) covers using it.
 
 ## Install
 
-Download `cosmic-ext-listastic_0.1.0_amd64.deb` and `cosmic-ext-alerts_0.1.0_amd64.deb` from the
+Download `cosmic-ext-listastic_0.1.1_amd64.deb` and `cosmic-ext-alerts_0.1.0_amd64.deb` from the
 [releases page](https://github.com/prestonbrown/cosmic-ext-listastic/releases), then:
 
 ```sh
-sudo apt install ./cosmic-ext-listastic_0.1.0_amd64.deb ./cosmic-ext-alerts_0.1.0_amd64.deb
+sudo apt install ./cosmic-ext-listastic_0.1.1_amd64.deb ./cosmic-ext-alerts_0.1.0_amd64.deb
 ```
 
 The packages are built for x86_64 on Ubuntu 24.04, and also install on Debian 13. `cosmic-ext-alerts` shows the

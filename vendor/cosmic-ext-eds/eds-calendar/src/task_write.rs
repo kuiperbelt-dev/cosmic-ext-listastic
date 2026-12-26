@@ -60,7 +60,12 @@ fn version_of(text: &str) -> Option<String> {
 /// The task `uid` among `components`: not one of its single occurrences.
 fn whole(components: Vec<String>) -> Option<String> {
     let mut all = components.into_iter();
-    all.find(|t| value_of(t, "RECURRENCE-ID").is_none())
+    all.find(|t| !is_date(t))
+}
+
+/// Whether `text` is one single date of a repeating task.
+fn is_date(text: &str) -> bool {
+    value_of(text, "RECURRENCE-ID").is_some()
 }
 
 /// What the server was found to have of a task.
@@ -125,6 +130,28 @@ impl Client {
             None => Ok(Do::Nothing),
             Some(now) if same(now) => Ok(Do::Remove),
             Some(_) => Err(Error(TASK_CHANGED.into())),
+        })
+    }
+
+    /// The single dates of the repeating task `uid` that were changed by themselves, as EDS holds them. A removal
+    /// takes them along, and [`Client::restore_task_dates`] puts them back.
+    pub fn task_dates(&self, source: &Source, uid: &str) -> Result<Vec<String>, Error> {
+        self.with_writable_task_list(source, |list| {
+            let all = stored_components(list, uid)?.components;
+            Ok(all.into_iter().filter(|t| is_date(t)).collect())
+        })
+    }
+
+    /// Stores changed single dates of a task that was just created again: `dates` as [`Client::task_dates`] gave
+    /// them, with the UID the task has now.
+    pub fn restore_task_dates(&self, source: &Source, dates: &[String]) -> Result<(), Error> {
+        self.with_writable_task_list(source, |list| {
+            for date in dates {
+                let text = component_of(date).ok_or_else(|| Error("no-component".into()))?;
+                list.call_method("ModifyObjects", &(vec![text], "this", 0u32))
+                    .map_err(|e| step("modify", e))?;
+            }
+            Ok(())
         })
     }
 

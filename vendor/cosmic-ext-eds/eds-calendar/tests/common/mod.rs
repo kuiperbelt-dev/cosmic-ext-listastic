@@ -4,7 +4,7 @@
 pub mod edits;
 pub mod gym;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
@@ -81,17 +81,18 @@ pub fn starts(events: &[eds_calendar::Event], summary: &str) -> Vec<NaiveDateTim
 pub struct Server {
     pub dir: PathBuf,
     child: Child,
+    options: Vec<String>,
 }
 
 impl Server {
     /// Starts it again where it listened, after it has ended.
     pub fn again(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.stop();
         let port = std::fs::read_to_string(self.dir.join("port")).unwrap();
         std::fs::remove_file(self.dir.join("port")).unwrap();
         self.child = Command::new(caldav_script())
             .args(["--port", port.trim()])
+            .args(&self.options)
             .arg(&self.dir)
             .spawn()
             .unwrap();
@@ -102,7 +103,15 @@ impl Server {
 }
 
 fn caldav_script() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/fake-caldav.py")
+    eds_calendar::rig::tool("fake-caldav.py")
+}
+
+impl Server {
+    /// Ends it: nothing listens at its port until [`Server::again`].
+    pub fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 impl Drop for Server {
@@ -136,6 +145,7 @@ pub fn caldav(rig: &Rig, name: &str, object: &str, options: &[&str]) -> (Server,
     let server = Server {
         dir: dir.clone(),
         child,
+        options: options.iter().map(|o| o.to_string()).collect(),
     };
     let port = wait("port", || std::fs::read_to_string(dir.join("port")).ok());
     (server, port)

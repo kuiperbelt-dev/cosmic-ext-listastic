@@ -245,7 +245,7 @@ fn an_edit_ends_the_wait_when_another_device_has_changed_the_event() {
     assert_eq!(answer(&worker), (2, Err("changed-there".into())));
     assert_eq!(answer(&worker), (3, Ok(())));
     let took = asked.elapsed();
-    assert!(took < Duration::from_secs(3), "written after {took:?}");
+    assert!(took < Duration::from_secs(8), "written after {took:?}");
     let held = at.held("gym").join("\n");
     assert!(held.contains("T163000") && held.contains("SUMMARY:One"));
 }

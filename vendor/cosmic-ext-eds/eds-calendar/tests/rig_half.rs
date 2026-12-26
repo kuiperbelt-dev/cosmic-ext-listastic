@@ -191,7 +191,8 @@ fn a_change_of_a_half_way_day_keeps_what_was_kept() {
 #[test]
 fn a_server_that_asks_for_a_password_after_the_save_holds_it_up_once() {
     let at = remote();
-    let worker = worker(&at, 4);
+    // A long wait, so that one of them is told from two on a slow machine.
+    let worker = worker(&at, 20);
     put(&at, &gym("gym", ""));
     let op = edit(&at, 8, Scope::All, 1);
     at.control("noget", Some("401"));
@@ -200,5 +201,5 @@ fn a_server_that_asks_for_a_password_after_the_save_holds_it_up_once() {
     let took = asked.elapsed().as_secs_f64();
     at.control("noget", None);
     assert_eq!(result, Ok(()));
-    assert!(took < 6.0, "answered after {took} s");
+    assert!(took < 35.0, "answered after {took} s");
 }

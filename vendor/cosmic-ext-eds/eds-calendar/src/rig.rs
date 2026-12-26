@@ -56,8 +56,15 @@ pub struct Rig {
     pub bus: String,
 }
 
+/// A script of `tools/`, also for the tests of a crate that is elsewhere.
+pub fn tool(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tools")
+        .join(name)
+}
+
 fn script() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/test-eds.sh")
+    tool("test-eds.sh")
 }
 
 impl Rig {

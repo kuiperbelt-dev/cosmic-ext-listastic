@@ -135,6 +135,7 @@ save-failed = A reminder could not be saved.
 save-changed = Not saved. The reminder has changed since.
 save-gone = Not saved. The reminder was deleted.
 delete-changed = Not deleted. The reminder has changed since.
+move-changed-dates = Not moved. That list can't keep the dates you changed.
 undo-changed = Not undone. The reminder has changed since.
 no-writable-list = There is no list to save to.
 accounts-missing-title = Online Accounts isn't installed

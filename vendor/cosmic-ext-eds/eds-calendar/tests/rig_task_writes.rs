@@ -270,3 +270,23 @@ fn the_look_before_a_write_in_a_long_list() {
     });
     eprintln!("3000 tasks: {blind:?} without the look, {looked:?} with it");
 }
+
+/// A removal takes the changed dates of a repeating task along; they can be read before and stored again after.
+#[test]
+fn changed_dates_of_a_repeating_task_are_stored_again() {
+    let at = remote();
+    let master = "BEGIN:VTODO\r\nUID:water\r\nDTSTAMP:20270301T080000Z\r\nSUMMARY:Water\r\n\
+DTSTART;VALUE=DATE:20270308\r\nDUE;VALUE=DATE:20270308\r\nRRULE:FREQ=WEEKLY\r\nEND:VTODO\r\n";
+    let date = "BEGIN:VTODO\r\nUID:water\r\nDTSTAMP:20270301T080000Z\r\nSUMMARY:Water the fern\r\n\
+RECURRENCE-ID;VALUE=DATE:20270315\r\nDTSTART;VALUE=DATE:20270316\r\nDUE;VALUE=DATE:20270316\r\nEND:VTODO\r\n";
+    let (client, source) = (&at.client, &at.source);
+    client.create_task(source, master).unwrap();
+    client
+        .restore_task_dates(source, &[date.to_string()])
+        .unwrap();
+    let dates = client.task_dates(source, "water").unwrap();
+    assert_eq!(dates.len(), 1);
+    assert!(dates[0].contains("SUMMARY:Water the fern"), "{}", dates[0]);
+    client.remove_task(source, "water").unwrap();
+    assert!(client.task_dates(source, "water").unwrap().is_empty());
+}

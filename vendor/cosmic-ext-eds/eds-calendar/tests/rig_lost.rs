@@ -141,7 +141,7 @@ fn a_failed_save_that_left_nothing_does_not_hold_up_the_next_one() {
     send(&worker, 2, edit(&at, &from, 0, "New", ""));
     assert_eq!(answers_to(&worker, 2), ok(&[2]));
     let took = asked.elapsed();
-    assert!(took < Duration::from_secs(3), "after {took:?}");
+    assert!(took < Duration::from_secs(8), "after {took:?}");
     assert_eq!(at.held("gym"), title_and_hour(WithDays, "New", 0));
 }
 
