@@ -1,0 +1,104 @@
+#![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
+
+#[macro_use]
+#[path = "../crates/reminders-core/src/say.rs"]
+mod say;
+
+use cosmic::iced::Size;
+use cosmic_ext_listastic::app::{App, DEFAULT_SIZE, Flags};
+use cosmic_ext_listastic::due;
+
+const USAGE: &str = "usage: cosmic-ext-listastic [--demo | --files] [--quick TEXT]
+       cosmic-ext-listastic [--files] --add TEXT | --preview TEXT | --today | --done UID
+       cosmic-ext-listastic [--demo | --files] --show-due SOURCE UID [SOURCE UID]...
+       cosmic-ext-listastic --version | --help";
+
+fn main() {
+    let args: Vec<String> = match std::env::args_os()
+        .skip(1)
+        .map(|a| a.into_string())
+        .collect()
+    {
+        Ok(a) => a,
+        Err(_) => {
+            say!("{USAGE}");
+            std::process::exit(2);
+        }
+    };
+    reminders_core::quick::use_date_order(cosmic_ext_listastic::date_order());
+    let mut flags = Flags::default();
+    let mut it = args.iter();
+    let mut rest: Vec<String> = Vec::new();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--version" | "-V" => {
+                answer!("cosmic-ext-listastic {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            "--help" | "-h" => {
+                answer!("{USAGE}");
+                return;
+            }
+            "--demo" => flags.demo = true,
+            "--files" => flags.files = true,
+            "--slow-store" => {
+                flags.slow_store_ms = it.next().and_then(|v| v.parse().ok());
+            }
+            "--fail-store" => flags.fail_store = true,
+            "--quick" => flags.quick = it.next().cloned(),
+            "--add" | "--preview" | "--done" => {
+                rest.push(a.clone());
+                rest.extend(it.next().cloned());
+            }
+            "--today" => rest.push(a.clone()),
+            // Everything after it is list and UID pairs.
+            "--show-due" => {
+                let pairs: Vec<String> = it.by_ref().cloned().collect();
+                let Some(wanted) = reminders_core::due::requested(&pairs) else {
+                    say!("{USAGE}");
+                    std::process::exit(2);
+                };
+                show_due(flags, wanted);
+                return;
+            }
+            _ => {
+                say!("{USAGE}");
+                std::process::exit(2);
+            }
+        }
+    }
+    if let Some(cmd) = cosmic_ext_listastic::cli::parse(&rest) {
+        let status = cosmic_ext_listastic::cli::run(
+            cmd,
+            &flags,
+            cosmic_ext_listastic::now(),
+            &mut std::io::stdout(),
+        );
+        std::process::exit(status);
+    }
+    let settings = cosmic::app::Settings::default()
+        .size(Size::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1))
+        .size_limits(
+            cosmic::iced::Limits::NONE
+                .min_width(360.0)
+                .min_height(420.0),
+        );
+    if let Err(e) = cosmic::app::run_single_instance::<App>(settings, flags) {
+        say!("{} the window stopped: {e}", cosmic_ext_listastic::clock());
+        std::process::exit(1);
+    }
+}
+
+fn show_due(store: Flags, wanted: Vec<(String, String)>) {
+    let settings = cosmic::app::Settings::default()
+        .size(Size::new(due::SIZE.0, due::SIZE.1))
+        .size_limits(
+            cosmic::iced::Limits::NONE
+                .min_width(360.0)
+                .min_height(280.0),
+        );
+    if let Err(e) = cosmic::app::run::<due::DueApp>(settings, due::DueFlags { store, wanted }) {
+        say!("{} the window stopped: {e}", cosmic_ext_listastic::clock());
+        std::process::exit(1);
+    }
+}

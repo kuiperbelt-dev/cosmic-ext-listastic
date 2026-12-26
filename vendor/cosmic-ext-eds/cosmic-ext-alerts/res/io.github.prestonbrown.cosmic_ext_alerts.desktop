@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar Alerts
+Comment=Shows calendar and task alarms as notifications
+Exec=systemctl --user start cosmic-ext-alerts.service
+NoDisplay=true
+OnlyShowIn=COSMIC;

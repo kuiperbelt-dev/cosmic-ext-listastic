@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Evolution Alarm Notify
+Comment=On COSMIC, calendar alarms come from cosmic-ext-alerts while it is installed
+Exec=sh -c "case \\$XDG_CURRENT_DESKTOP in *COSMIC*) command -v cosmic-ext-alerts >/dev/null && exit 0;; esac; exec /usr/libexec/evolution-data-server/evolution-alarm-notify"
+NoDisplay=true
+X-Cosmic-Ext-Alerts-Override=true

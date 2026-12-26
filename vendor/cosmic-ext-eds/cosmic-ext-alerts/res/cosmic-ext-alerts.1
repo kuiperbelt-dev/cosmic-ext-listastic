@@ -1,0 +1,26 @@
+.TH COSMIC-EXT-ALERTS 1 "December 2026" "cosmic-ext-alerts 0.1.0" "User Commands"
+.SH NAME
+cosmic-ext-alerts \- calendar and task alarms as COSMIC notifications
+.SH SYNOPSIS
+.B cosmic-ext-alerts
+.RB [ \-\-version ]
+.SH DESCRIPTION
+A background service that shows the alarms of the calendars and task lists kept by Evolution Data Server.
+It starts at login on COSMIC and exits at once on any other desktop.
+Click a task's notification to open it in Listastic, or an event's to open it in Calendar, where that is installed.
+.PP
+Snoozed and dismissed alarms are shared with Evolution.
+While the service is in use, it keeps Evolution's own notifier from starting on COSMIC, so an alarm shows once.
+Removing the package brings Evolution's notifier back at the next login.
+.SH FILES
+.TP
+.I ~/.config/cosmic/io.github.prestonbrown.cosmic_ext_alerts/v1/
+Settings: who shows alarms
+.RB ( alerter )
+and the snooze times in minutes
+.RB ( snooze_minutes ).
+.TP
+.I ~/.config/autostart/org.gnome.Evolution-alarm-notify.desktop
+Written by the service to hold Evolution's notifier back on COSMIC.
+.SH SEE ALSO
+.BR cosmic-ext-listastic (1)

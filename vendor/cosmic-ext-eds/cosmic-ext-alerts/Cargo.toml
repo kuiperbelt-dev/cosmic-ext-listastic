@@ -1,0 +1,29 @@
+[package]
+name = "cosmic-ext-alerts"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Shows calendar and task alarms from Evolution Data Server as COSMIC notifications"
+
+[features]
+# The tests that need the private EDS from tools/test-eds.sh. Run them with `tools/test-eds.sh test`.
+rig = ["eds-calendar/rig"]
+
+[dependencies]
+eds-calendar = { path = "../eds-calendar" }
+# Listastic's kept fields and followed series, see vendor/README.md.
+reminders-core = { path = "../vendor/reminders-core" }
+async-channel = "2"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono-tz = "0.10"
+zbus = "5"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+serde = "1"
+
+[[test]]
+name = "rig_alerts"
+required-features = ["rig"]

@@ -1,0 +1,83 @@
+.TH COSMIC-EXT-LISTASTIC 1 "December 2026" "cosmic-ext-listastic 0.1.0" "User Commands"
+.SH NAME
+cosmic-ext-listastic \- reminders and to-do lists for the COSMIC desktop
+.SH SYNOPSIS
+.B cosmic-ext-listastic
+.RB [ \-\-demo " | " \-\-files "] [" "\-\-quick \fITEXT\fR" ]
+.br
+.B cosmic-ext-listastic
+.RB [ \-\-files ]
+.BI \-\-add " TEXT"
+|
+.BI \-\-preview " TEXT"
+|
+.B \-\-today
+|
+.BI \-\-done " UID"
+.br
+.B cosmic-ext-listastic \-\-show\-due
+.IR "SOURCE UID" " [" "SOURCE UID" ]...
+.br
+.B cosmic-ext-listastic
+.RB \-\-version " | " \-\-help
+.SH DESCRIPTION
+Listastic keeps to-do lists with due dates, repeats, priorities, flags, notes and subtasks, in the task lists
+of Evolution Data Server.
+A reminder given a time alerts at it. Alerts come from
+.BR cosmic\-ext\-alerts ,
+which the window starts.
+.SH OPTIONS
+.TP
+.B \-\-demo
+Show made-up lists kept in memory. Nothing is read or written on disk.
+.TP
+.B \-\-files
+Use the lists saved as files on this computer instead of Evolution Data Server.
+.TP
+.BI \-\-quick " TEXT"
+Open the window with quick add filled in. A window that is already open is only raised.
+.TP
+.BI \-\-add " TEXT"
+Save the reminder that
+.I TEXT
+describes, into the list named with # or the default list, and print it.
+.TP
+.BI \-\-preview " TEXT"
+Print what
+.B \-\-add
+would save.
+.TP
+.B \-\-today
+Print today's open reminders, overdue first.
+.TP
+.BI \-\-done " UID"
+Mark a reminder done.
+.TP
+.BI \-\-show\-due " SOURCE UID ..."
+Open the Due window for these reminders.
+.I SOURCE
+is the list's identifier in Evolution Data Server. The alert service runs this.
+.TP
+.BR \-\-version ", " \-V
+Print the version.
+.TP
+.BR \-\-help ", " \-h
+Print the usage.
+.SH OUTPUT
+One reminder per line, fields separated by a tab: title, list, due
+.RI ( YYYY-MM-DD " or " YYYY-MM-DDTHH:MM ),
+priority (none, low, medium, high), flag (0 or 1).
+.B \-\-today
+adds the UID first and overdue (0 or 1) last.
+.SH EXIT STATUS
+0 on success, 1 when nothing was done, 2 for a usage error.
+.SH FILES
+.TP
+.I ~/.local/share/io.github.prestonbrown.cosmic_ext_listastic/
+settings.txt, eds-extras.txt (fields an account cannot store) and lists/ (the file store).
+.SH ENVIRONMENT
+.TP
+.B LISTASTIC_DATA_DIR
+The folder of file lists. The other files are kept beside it.
+.SH SEE ALSO
+Project page: https://github.com/prestonbrown/cosmic-ext-listastic

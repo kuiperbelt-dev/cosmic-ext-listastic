@@ -1,0 +1,24 @@
+Source: cosmic-ext-listastic
+Section: utils
+Priority: optional
+Maintainer: Preston Brown <7024735+prestonbrown@users.noreply.github.com>
+Build-Depends:
+    debhelper-compat (=13),
+    just (>= 1.13),
+    libxkbcommon-dev,
+    pkg-config,
+    rust-all,
+Standards-Version: 4.6.2
+Homepage: https://github.com/prestonbrown/cosmic-ext-listastic
+Rules-Requires-Root: no
+
+Package: cosmic-ext-listastic
+Architecture: amd64 arm64
+Depends: ${misc:Depends}, ${shlibs:Depends}, libwayland-client0, libxkbcommon0
+Recommends: cosmic-ext-alerts, evolution-data-server, evolution-ews-core, gnome-online-accounts-gtk
+Description: reminders and to-do app for the COSMIC(TM) desktop
+ Listastic keeps to-do lists with due dates, repeats, priorities, flags and
+ subtasks, and adds a reminder from one typed line.
+ .
+ It works with the task lists of Evolution Data Server, on this computer and in
+ online accounts.

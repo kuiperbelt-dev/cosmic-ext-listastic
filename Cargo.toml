@@ -1,0 +1,59 @@
+[package]
+name = "cosmic-ext-listastic"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Reminders and to-do app for the COSMIC desktop"
+repository = "https://github.com/prestonbrown/cosmic-ext-listastic"
+
+[workspace]
+members = [".", "crates/reminders-core"]
+
+[dependencies]
+reminders-core = { path = "crates/reminders-core" }
+eds-calendar = { path = "vendor/cosmic-ext-eds/eds-calendar", features = ["serde"] }
+account-bar = { path = "vendor/cosmic-ext-eds/account-bar" }
+anchored = { path = "vendor/cosmic-ext-eds/anchored" }
+mini-month = { path = "vendor/cosmic-ext-eds/mini-month" }
+# Software renderer only: the GPU renderer starts later and uses more memory.
+libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false, features = ["winit", "wayland", "tokio", "multi-window", "desktop", "desktop-systemd-scope", "single-instance", "xdg-portal", "about"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono-tz = "0.10"
+iana-time-zone = "0.1"
+async-channel = "2"
+i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
+i18n-embed-fl = "0.10"
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "time", "process", "sync"] }
+# The date format of the locale.
+libc = "0.2"
+# The session bus, for the alert service.
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+
+[features]
+# The tests that need a private EDS: `tools/test-eds.sh`.
+rig = ["eds-calendar/rig"]
+
+[dev-dependencies]
+tempfile = "3"
+
+[[test]]
+name = "eds_rig"
+required-features = ["rig"]
+
+[[test]]
+name = "series_rig"
+required-features = ["rig"]
+
+[[test]]
+name = "writes_rig"
+required-features = ["rig"]
+
+[profile.release]
+debug = 1
+
+# The software renderer's damage grouping, see vendor/iced_graphics/PATCH.md.
+[patch."https://github.com/pop-os/libcosmic.git"]
+iced_graphics = { path = "vendor/iced_graphics" }

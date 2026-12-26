@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<component type="desktop-application">
+  <id>io.github.prestonbrown.cosmic_ext_listastic</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Listastic</name>
+  <summary>Reminders and to-do app for the COSMIC™ desktop</summary>
+
+  <developer id="io.github.prestonbrown">
+    <name>Preston Brown</name>
+  </developer>
+
+  <description>
+    <p>
+      The to-do list you miss from your Mac or Windows PC. Type "call the dentist friday 9am",
+      get reminded when it's time, and keep your lists on this computer or in your online
+      accounts.
+    </p>
+    <p>
+      Lists have due dates, repeats, priorities, flags, notes, sections and subtasks.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.prestonbrown.cosmic_ext_listastic.desktop</launchable>
+
+  <url type="homepage">https://github.com/prestonbrown/cosmic-ext-listastic</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>What is due today</caption>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-listastic/main/docs/images/today.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A list with a reminder's details</caption>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-listastic/main/docs/images/list-detail.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Adding a reminder from one line</caption>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-listastic/main/docs/images/quick-add.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The window for due reminders</caption>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-listastic/main/docs/images/due.png</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1"/>
+
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+
+  <provides>
+    <binary>cosmic-ext-listastic</binary>
+  </provides>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-26">
+      <description>
+        <p>First version.</p>
+      </description>
+    </release>
+  </releases>
+</component>

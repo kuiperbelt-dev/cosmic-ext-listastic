@@ -1,0 +1,16 @@
+/target
+/.worktrees
+/out
+/dist
+__pycache__/
+.cargo/
+.cargo-vendor/
+debian/cosmic-ext-listastic/
+debian/.debhelper/
+debian/files
+debian/*.substvars
+debian/debhelper-build-stamp
+# What a package build in vendor/cosmic-ext-eds leaves beside it.
+vendor/*.deb
+vendor/*.buildinfo
+vendor/*.changes

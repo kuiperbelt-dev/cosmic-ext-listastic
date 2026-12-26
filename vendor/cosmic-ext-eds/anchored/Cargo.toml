@@ -1,0 +1,13 @@
+[package]
+name = "anchored"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "A card beside the thing it belongs to, never over it and never outside the window"
+
+# The app that builds this picks libcosmic's version and features.
+[dependencies]
+libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false }
+
+# Built by each app that uses it, so its tests run from an app that vendors it (`cargo test -p anchored`).

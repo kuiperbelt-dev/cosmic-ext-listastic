@@ -1,0 +1,24 @@
+Source: cosmic-ext-alerts
+Section: utils
+Priority: optional
+Maintainer: Preston Brown <7024735+prestonbrown@users.noreply.github.com>
+Build-Depends:
+    debhelper-compat (=13),
+    just (>= 1.13),
+    libecal-2.0-3,
+    libedataserver-1.2-27t64 | libedataserver-1.2-27,
+    libglib2.0-dev,
+    pkg-config,
+    rust-all,
+Standards-Version: 4.6.2
+Homepage: https://github.com/prestonbrown/cosmic-ext-eds
+Rules-Requires-Root: no
+
+Package: cosmic-ext-alerts
+Architecture: amd64 arm64
+Depends: ${misc:Depends}, ${shlibs:Depends}, dbus-user-session, evolution-data-server
+Description: Calendar and task alarms for the COSMIC(TM) desktop
+ Shows the alarms of your calendars and task lists as COSMIC notifications,
+ with snooze and dismiss shared with Evolution. The Listastic app uses it.
+ On COSMIC it takes the place of Evolution's own alarm notifier, so each
+ alarm shows once. On other desktops it does nothing.

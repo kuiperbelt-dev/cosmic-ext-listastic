@@ -1,0 +1,13 @@
+[Unit]
+Description=Calendar and task alarms as COSMIC notifications
+PartOf=graphical-session.target
+After=graphical-session.target
+# COSMIC only; started by the COSMIC-only autostart file or by D-Bus activation.
+ConditionEnvironment=XDG_CURRENT_DESKTOP=COSMIC
+
+[Service]
+Type=dbus
+BusName=io.github.prestonbrown.cosmic_ext_alerts
+ExecStart=/usr/bin/cosmic-ext-alerts
+Restart=on-failure
+RestartSec=5

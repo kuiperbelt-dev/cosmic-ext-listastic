@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=io.github.prestonbrown.cosmic_ext_alerts
+Exec=/usr/bin/cosmic-ext-alerts
+SystemdService=cosmic-ext-alerts.service

@@ -1,0 +1,14 @@
+[package]
+name = "mini-month"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "A small month to look at and pick a day from, the same in every app"
+
+# The app that builds this picks libcosmic's version and features.
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false }
+
+# Built by each app that uses it, so its tests run from an app that vendors it (`cargo test -p mini-month`).
