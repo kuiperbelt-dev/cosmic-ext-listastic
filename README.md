@@ -1,109 +1,109 @@
+<img src="https://kuiperbelt.dev/img/app-listastic.svg" alt="" width="96" align="right">
+
 # Listastic
 
-The to-do list you miss from your Mac or Windows PC. Type "call the dentist friday 9am", get reminded when it's
-time, on this computer or in your online accounts.
+The to-do list you miss from your Mac or Windows PC. Type “call the dentist friday 9am”, get reminded when it's time, and keep the task lists you already have at Google, Microsoft or Nextcloud.
 
-Listastic is made for the COSMIC desktop. It works with the task lists of Evolution Data Server, the part of the
-system that keeps calendars and tasks and syncs them with your accounts.
+[Manual](docs/MANUAL.md) · [kuiperbelt.dev/listastic](https://kuiperbelt.dev/listastic/) · [What's new](CHANGELOG.md)
 
-![The Today view](docs/images/today.png)
+![The Today view with reminders grouped by time of day](docs/images/today.png)
 
-The [manual](docs/MANUAL.md) covers using it.
-
-## What it does
-
-- Smart lists: Today, Scheduled, All, Flagged, Completed.
-- Lists by account, with colors and sections.
-- Due dates and times, repeats, priorities, flags, notes and one level of subtasks.
-- Quick add: one line such as `call dentist tomorrow 9am every 6 months !! #personal *`.
-- Alerts, and a small window for a due reminder, with Done and Snooze.
-- Commands for other programs to add, preview, list and complete reminders (`man cosmic-ext-listastic`).
+You don't need an account. Lists can stay on this computer.
 
 ## Install
 
-Download `cosmic-ext-listastic_0.1.1_amd64.deb` and `cosmic-ext-alerts_0.1.0_amd64.deb` from the
-[releases page](https://github.com/prestonbrown/cosmic-ext-listastic/releases), then:
+Add my package source once, and you get updates with the rest of your system:
 
 ```sh
-sudo apt install ./cosmic-ext-listastic_0.1.1_amd64.deb ./cosmic-ext-alerts_0.1.0_amd64.deb
+curl -LO https://apt.kuiperbelt.dev/kuiperbelt-archive.deb
+sudo apt install ./kuiperbelt-archive.deb
+sudo apt update
+sudo apt install cosmic-ext-listastic cosmic-ext-alerts
 ```
 
-The packages are built for x86_64 on Ubuntu 24.04, and also install on Debian 13. `cosmic-ext-alerts` shows the
-alerts.
+After that all my apps are in COSMIC Store too.
 
-`apt` also installs what Listastic recommends:
+If you'd rather not add it, download both `.deb` files from the [releases page](https://github.com/kuiperbelt-dev/cosmic-ext-listastic/releases), open a terminal in the folder they're in, and run:
 
-| For | Package |
+```sh
+sudo apt install ./cosmic-ext-listastic_*_amd64.deb ./cosmic-ext-alerts_*_amd64.deb
+```
+
+It's for Pop!_OS, Ubuntu 24.04 or newer, and Debian 13, on 64-bit Intel and AMD processors. Listastic is made for COSMIC. `cosmic-ext-alerts` is what shows the notifications.
+
+For Microsoft 365 lists on Ubuntu 24.04, also install `evolution-ews`.
+
+## First steps
+
+To see the lists you already have, click **Accounts…** in the sidebar and sign in to your account.
+
+Press Ctrl+N and type a reminder on one line. You see what it understood before you press Enter.
+
+| Type | Get |
 |---|---|
-| Lists on this computer and in accounts | `evolution-data-server` |
-| Adding online accounts | `gnome-online-accounts-gtk` |
-| Microsoft 365 task lists | `evolution-ews-core` (on Ubuntu 24.04: `evolution-ews`) |
-
-## Keys
+| `tomorrow 9am`, `next friday`, `in 2 hours` | When it's due |
+| `every 2 weeks`, `weekdays`, `on the 1st every month` | A repeat |
+| `!`, `!!`, `!!!` | Low, medium or high priority |
+| `#home` | The list it goes into |
+| `*` | A flag |
 
 | Key | Does |
 |---|---|
-| Ctrl+N | New reminder |
-| Ctrl+F | Search |
-| Ctrl+, | Settings |
-| Up, Down | Select a reminder |
 | Space | Check it off |
-| Enter, F2 | Edit its title |
-| Alt+Up, Alt+Down | Move it |
-| Ctrl+? | All shortcuts |
+| Enter | Change its title |
+| Ctrl+F | Search |
+| Ctrl+? | All keys |
 
-## Where data is stored
-
-Reminders are stored by Evolution Data Server, which also syncs online accounts. Listastic keeps:
-
-| Where | What |
-|---|---|
-| `~/.local/share/io.github.prestonbrown.cosmic_ext_listastic/` | `settings.txt`, `eds-extras.txt` (fields an account cannot store) and `lists/` (files, used without Evolution Data Server) |
-| `~/.cache/io.github.prestonbrown.cosmic_ext_listastic/` | A copy of the open reminders, titles and notes included, so the window has something to show at once. Only you can read it. |
-
-The alert service keeps what it has shown and snoozed in `~/.local/state/cosmic-ext-alerts/`.
-
-Log lines hold counts, times and error codes, never titles, notes or account names.
-
-## What it connects to
-
-Evolution Data Server, Online Accounts and the alert service, on this computer. Listastic opens no network
-connections of its own and has no sign-in of its own: Evolution Data Server talks to your accounts.
+You can add and check off reminders from a script too; see `man cosmic-ext-listastic`.
 
 ## Known limits
 
-- Tried with made-up lists and test servers, not yet with a real Google, Microsoft or Nextcloud account. Keep a copy
-  of lists that matter.
-- Alerts as COSMIC notifications need the COSMIC desktop. Elsewhere, Evolution's reminders show them.
-- Lists kept as files, used when Evolution Data Server cannot be reached, raise no alerts.
-- Google Tasks stores only the title, notes, date and completion. Other fields stay on this computer.
-- Microsoft To Do does not store priority, subtasks, flags or sections. They stay on this computer.
-- Sections are not shown by other apps.
-- One level of subtasks.
-- A repeating task with a changed single occurrence shows only the series.
-- Quick add reads English words only.
-- English only.
+- It's tested with Google. Real Microsoft and Nextcloud accounts haven't been tried yet. Keep a copy of lists that matter.
+- Google Tasks stores only the title, notes, date and whether it's done. A time, a repeat and everything else stays on this computer, so your phone won't remind you at that time.
+- Microsoft To Do doesn't store priority, subtasks, flags or sections. Those stay on this computer too.
+- Other apps don't show sections.
+- Subtasks go one level deep.
+- Notifications need COSMIC. On other desktops, Evolution's reminders can show them.
+- Quick add reads English words only, and the app is in English.
 
-## Building
+## Privacy and files
 
-Needs Rust (edition 2024), `just`, `pkg-config` and `libxkbcommon-dev`. The alert service also needs
-`libglib2.0-dev` and the runtime libraries `libecal-2.0` and `libedataserver-1.2`.
+Listastic doesn't collect anything and makes no network connections of its own. Your reminders are kept and synced by Evolution Data Server, a part of the system that other apps use too, and it talks to your accounts. Listastic never sees your password.
+
+| Where | What |
+|---|---|
+| `~/.local/share/io.github.prestonbrown.cosmic_ext_listastic/` | Settings, and what your account can't store |
+| `~/.cache/io.github.prestonbrown.cosmic_ext_listastic/` | A copy of the open reminders with titles and notes, so the window has something to show at once. Only you can read it |
+| `~/.local/state/cosmic-ext-alerts/` | Which reminders were shown or snoozed |
+
+## Build it yourself
+
+You need a current stable [Rust](https://rustup.rs) and these packages:
 
 ```sh
+sudo apt install build-essential just pkg-config libxkbcommon-dev libwayland-dev \
+  libglib2.0-dev libecal-2.0-3 libedataserver-1.2-27t64
+git clone https://github.com/kuiperbelt-dev/cosmic-ext-listastic
+cd cosmic-ext-listastic
 just build-release
-just test
 sudo just install
-
-# the alert service
 (cd vendor/cosmic-ext-eds && just build-release && sudo just install)
 ```
 
-`vendor/cosmic-ext-eds` is a copy of [cosmic-ext-eds](https://github.com/prestonbrown/cosmic-ext-eds), made by
-`tools/sync-shared.sh`.
+The last line builds the notifications. They come from [cosmic-ext-eds](https://github.com/kuiperbelt-dev/cosmic-ext-eds), and `vendor/` has a copy, so change them there.
 
-`tools/test-eds.sh` runs the store tests against a private Evolution Data Server. `tools/screenshots.sh OUTDIR` and
-the `tools/*-check.py` scripts drive the window in a virtual desktop (`vdesk`, not part of this repository).
+`tools/build-deb.sh` makes both packages. Run it on Ubuntu 24.04 with Rust installed; it gets the rest with `apt`.
+
+## Feedback and contributing
+
+My apps don't phone home, so I only know what you tell me. What broke, what's missing, what gets on your nerves? [Send feedback](https://kuiperbelt.dev/feedback/) or open an [issue](https://github.com/kuiperbelt-dev/cosmic-ext-listastic/issues). Tell me if you like something, too.
+
+If you like to tinker, it's all here. Take Listastic apart, build your own version, send me a pull request. [docs/DESIGN.md](docs/DESIGN.md) explains how it works inside.
 
 ## License
 
-GPL-3.0-or-later.
+[GPL-3.0-or-later](LICENSE). The package includes some GPL-3.0-only code from COSMIC, so the package as a whole is GPL-3.0. [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) lists everything built into it.
+
+COSMIC is a trademark of System76, Inc. Listastic is an independent project and is not affiliated with or endorsed by System76.
+
+This project was written with substantial help from AI coding tools, and reviewed and tested by a human.
