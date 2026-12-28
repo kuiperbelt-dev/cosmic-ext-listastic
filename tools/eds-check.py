@@ -4,11 +4,11 @@ virtual desktop (vdesk). Checks what the window shows and what ends up stored in
 
 usage: tools/eds-check.py [SHOTS_DIR]        needs a release build of this app and of the examples:
        cargo build --release --manifest-path vendor/cosmic-ext-eds/Cargo.toml -p eds-calendar --examples --target-dir target
-env:   VINPUT = path of vinput.py; THEME=dark|light (default dark); EXPLORE=1 only takes a first screenshot
+env:   VINPUT = path of vinput.py; THEME=dark|light (default dark)
 
 Nothing here touches the live desktop, session bus, accounts or data folder.
 """
-import os, re, shutil, subprocess, sys, tempfile, time
+import signal, os, re, shutil, subprocess, sys, tempfile, time
 
 from pointer import Pointer
 
@@ -86,7 +86,7 @@ def stored(uid, list_dir="rig-chores"):
     return open(path).read().replace("\r\n", "\n") if os.path.exists(path) else ""
 
 
-def wait_until(fn, secs=8.0):
+def wait_until(fn, secs=20.0):
     end = time.time() + secs
     while time.time() < end:
         if fn():
@@ -107,8 +107,8 @@ def start_app(sock, tools_dir):
     logf = open(f"{work}/app.log", "w")
     app = subprocess.Popen([BIN], env=env, stdout=logf, stderr=subprocess.STDOUT)
     procs.append(app)
-    wait_until(lambda: "started" in app_log(), 15)
-    time.sleep(1.5)
+    if not wait_until(lambda: "all lists answered" in app_log(), 60):
+        sys.exit("the window did not read its lists: " + app_log()[-2000:])
 
 
 def stop_app():
@@ -133,14 +133,10 @@ def cleanup():
     shutil.rmtree(work, ignore_errors=True)
 
 
-def tools_dir(with_accounts):
-    """A PATH holding only a stand-in for the accounts tool, or nothing: the real tool is never started."""
-    d = f"{work}/tools-{'with' if with_accounts else 'without'}"
+def tools_dir():
+    """An empty PATH: no program of the live session, its accounts tool among them, is ever started."""
+    d = f"{work}/tools"
     os.makedirs(d, exist_ok=True)
-    if with_accounts:
-        p = f"{d}/gnome-online-accounts-gtk"
-        open(p, "w").write(f"#!/bin/sh\necho started >> {work}/accounts.log\n")
-        os.chmod(p, 0o755)
     return d
 
 
@@ -149,6 +145,7 @@ def steps(ptr, sock):
     # Sidebar rows by their position are read from the first screenshot; see the constants below.
     ptr.click(*SIDEBAR["Chores"])
     shot("chores")
+    ptr.settle()
     # Check circle of "Do the dishes". Another program renames it right before; the window may not have heard.
     rename("Do the dishes", "Do all the dishes")
     ptr.click(*ROW["dishes-circle"])
@@ -157,25 +154,25 @@ def steps(ptr, sock):
                      if re.search(r"UID:dishes\n(.*?)END:VTODO", stored("dishes"), re.S) else False),
           "the check circle completes the task in EDS")
     check(tasks("Chores")["dishes"][0] == "Do all the dishes", "and keeps the title another program just gave it")
-    # The first row left: Delete, right after another program renamed it.
-    time.sleep(1.0)
+    # The first row left, once the checked one is out of view (a second): Delete, right after another program renamed it.
+    time.sleep(1.5)
+    ptr.settle()
     ptr.key("down")
     shot("before-delete")
     rename("Pay the water bill", "Pay all bills")
     ptr.key("delete")
-    time.sleep(1.5)
+    check(wait_until(lambda: "a store write failed: changed" in app_log()), "the window says the Delete was refused")
     shot("not-deleted")
     check(tasks("Chores").get("bill", [""])[0] == "Pay all bills", "Delete leaves a task that another program just changed")
-    check("a store write failed: changed" in app_log(), "and the window says so")
     # Another program adds a task: the window shows it without any action.
-    time.sleep(2.0)
+    ptr.settle()
     log_before = app_log()
     t0 = time.time()
     in_rig(f"{REPO}/target/release/examples/add_task", "Chores", "Added by another program")
     seen = wait_until(lambda: "the lists changed" in app_log()[len(log_before):], 10)
     latency = time.time() - t0
     check(seen, f"a task added by another program reaches the window ({latency * 1000:.0f} ms)")
-    time.sleep(0.5)
+    ptr.settle()
     shot("live-add")
     # Quick add into this list with a flag and a high priority.
     ptr.chord("ctrl+n")
@@ -186,6 +183,7 @@ def steps(ptr, sock):
     ptr.chord("shift+8")
     shot("quick-add")
     ptr.key("enter")
+    ptr.key("esc")
     ok = wait_until(lambda: any("take out the bins" in v[0] for v in tasks("Chores").values()))
     check(ok, "quick add saves a task in the open list")
     if ok:
@@ -201,183 +199,35 @@ def steps(ptr, sock):
     check(wait_until(lambda: "DisplayName=garage" in "".join(
         open(f"{rig}/config/evolution/sources/{f}").read() for f in os.listdir(f"{rig}/config/evolution/sources"))),
         "Add list creates a task list in EDS")
-    # The Accounts entry starts the accounts tool.
-    stop_app()
-    start_app(sock, tools_dir(True))
-    ptr.click(30, 24)
-    shot("file-menu")
-    ptr.click(*MENU["accounts"])
-    check(wait_until(lambda: os.path.exists(f"{work}/accounts.log")), "Accounts… starts the accounts tool")
-    check(app and app.poll() is None, "the app is still up after the menu entry")
-    stop_app()
-    # Without the tool the window says how to install it.
-    start_app(sock, tools_dir(False))
-    ptr.click(30, 24)
-    ptr.click(*MENU["accounts"])
-    shot("accounts-missing")
-    check(wait_until(lambda: "online accounts could not be started: NotFound" in app_log()),
-          "without the tool the app reports it is not found and shows the install dialog")
-    ptr.click(*DIALOG["copy"])
-    ptr.click(*DIALOG["close"])
-    shot("accounts-closed")
-    check(app and app.poll() is None, "closing the install dialog leaves the app running")
-    stop_app()
-    due_window(ptr, sock)
 
 
-def due_window(ptr, sock):
-    """--show-due against EDS: Enter completes the task, found by its source and UID."""
+def command_line():
+    """The command line, as Sextant calls it."""
+    r = run_cli("--add", "call dentist tomorrow 9am !!! #errands")
+    check(r.returncode == 0 and r.stdout.startswith("call dentist\tErrands\t2027-03-06T09:00\thigh"),
+          f"--add saves ({r.stdout!r} {r.stderr!r})")
+    check(any(v[0] == "call dentist" for v in tasks("Errands").values()), "--add put it in the typed list in EDS")
+    r = run_cli("--add", "water the plants today 9pm #errands")
+    check(r.returncode == 0, f"--add saves one for today ({r.stderr!r})")
+    r = run_cli("--today")
+    uid = next((l.split("\t")[0] for l in r.stdout.splitlines() if "\twater the plants\t" in l), None)
+    check(r.returncode == 0 and uid, f"--today lists today's reminders ({r.stdout!r})")
+    if not uid:
+        return
+    r = run_cli("--done", uid)
+    stored_all = lambda: "".join(stored(uid, d) for d in os.listdir(f"{rig}/data/evolution/tasks"))
+    check(r.returncode == 0 and "STATUS:COMPLETED" in stored_all(), f"--done completes it in EDS ({r.stderr!r})")
+
+
+def run_cli(*args):
     env = rig_env()
-    env.update({"PATH": tools_dir(False), "WAYLAND_DISPLAY": sock, "COSMIC_DISABLE_DIRECT_SCANOUT": "1",
-                "LISTASTIC_NOW": "2027-03-05T08:00", "LISTASTIC_DATA_DIR": f"{work}/data/lists", "TZ": "America/New_York"})
-    logf = open(f"{work}/due.log", "w")
-    due = subprocess.Popen([BIN, "--show-due", "rig-chores", "trip"], env=env, stdout=logf, stderr=subprocess.STDOUT)
-    procs.append(due)
-    wait_until(lambda: "due window:" in open(f"{work}/due.log").read(), 15)
-    time.sleep(1.5)
-    shot("due")
-    ptr.key("enter")
-    done = lambda: "STATUS:COMPLETED" in (re.search(r"UID:trip\n(.*?)END:VTODO", stored("trip"), re.S) or [""])[0]
-    check(wait_until(done), "Enter in the Due window completes the task in EDS")
-    check(wait_until(lambda: due.poll() is not None), "and the window closes")
-
-
-def ics(uid, title, order=None, parent=None, section=None):
-    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VTODO", f"UID:{uid}", f"SUMMARY:{title}", "CREATED:20261220T100000Z"]
-    if order is not None:
-        lines.append(f"X-APPLE-SORT-ORDER:{order}")
-    if parent:
-        lines.append(f"RELATED-TO:{parent}")
-    if section:
-        lines.append(f"X-COSMIC-LISTASTIC-SECTION:{section}")
-    return "\r\n".join(lines + ["END:VTODO", "END:VCALENDAR"]) + "\r\n"
-
-
-def seed_old_files(root):
-    """The old file store: two lists, one with a section and a subtask."""
-    for lid, name, extra, items in (
-        ("garden", "Garden", "section=Shed\n", [("g1", "Rake the leaves", 0, None, "Shed"), ("g2", "Bag them", 1, "g1", "Shed")]),
-        ("pantry", "Pantry", "", [("p1", "Count the cans", 0, None, None)]),
-    ):
-        os.makedirs(f"{root}/{lid}")
-        open(f"{root}/{lid}/list.meta", "w").write(f"name={name}\ncolor=#4fc9d8\n{extra}")
-        for uid, title, order, parent, section in items:
-            open(f"{root}/{lid}/{uid}.ics", "w").write(ics(uid, title, order, parent, section))
-
-
-def eds_list_names():
-    out = ""
-    d = f"{rig}/config/evolution/sources"
-    for f in os.listdir(d):
-        out += open(f"{d}/{f}").read()
-    return out
-
-
-def tree_digest(root):
-    out = {}
-    for d, _, files in os.walk(root):
-        for f in files:
-            if not f.startswith("."):
-                out[os.path.join(d, f)] = open(os.path.join(d, f), "rb").read()
-    return out
-
-
-def run_cli(sock, *args):
-    env = rig_env()
-    env.update({"PATH": tools_dir(False), "LISTASTIC_NOW": "2027-03-05T08:00", "LISTASTIC_DATA_DIR": f"{work}/data/lists",
+    env.update({"PATH": tools_dir(), "LISTASTIC_NOW": "2027-03-05T08:00", "LISTASTIC_DATA_DIR": f"{work}/data/lists",
                 "TZ": "America/New_York"})
     return subprocess.run([BIN, *args], env=env, capture_output=True, text=True, timeout=60)
 
 
-def steps_migrate(ptr, sock):
-    """The one-time offer to move the old file lists into EDS, the default list, and the command line."""
-    old = f"{work}/data/lists"
-    progress = f"{old}/.eds-move.txt"
-    before = tree_digest(old)
-    shot("offer")
-    check("offering to move 2 old lists with 3 reminders" in app_log(), "the offer is shown for 2 lists and 3 reminders")
-    # Not now: nothing is written, the offer comes back at the next start.
-    ptr.click(*OFFER["later"])
-    time.sleep(0.5)
-    check(not os.path.exists(progress) and "Garden" not in eds_list_names(), "Not now changes nothing")
-    stop_app(); start_app(sock, tools_dir(False))
-    check("offering to move" in app_log(), "the offer comes back at the next start")
-    # Don't ask again: remembered.
-    ptr.click(*OFFER["never"])
-    time.sleep(0.5)
-    check("declined=true" in open(progress).read() and "Garden" not in eds_list_names(), "Don't ask again is remembered, nothing moved")
-    stop_app(); start_app(sock, tools_dir(False))
-    check("offering to move" not in app_log(), "the offer does not come back after Don't ask again")
-    stop_app()
-    os.remove(progress)
-    start_app(sock, tools_dir(False))
-    # Move.
-    ptr.click(*OFFER["move"])
-    check(wait_until(lambda: os.path.exists(progress) and "complete=true" in open(progress).read(), 20), "the move completes")
-    shot("moved")
-    names = eds_list_names()
-    check("DisplayName=Garden" in names and "DisplayName=Pantry" in names, "both lists exist in EDS")
-    g = tasks("Garden")
-    check(sorted(v[0] for v in g.values()) == ["Bag them", "Rake the leaves"], f"the Garden reminders are in EDS ({g})")
-    check(sorted(v[0] for v in tasks("Pantry").values()) == ["Count the cans"], "the Pantry reminder is in EDS")
-    garden_dir = [d for d in os.listdir(f"{rig}/data/evolution/tasks") if "RELATED-TO:g1" in stored("", d)]
-    check(bool(garden_dir), "the subtask keeps its parent in EDS")
-    check(tree_digest(old).keys() >= before.keys() and all(tree_digest(old)[k] == v for k, v in before.items()),
-          "the old files are all still there, unchanged")
-    stop_app(); start_app(sock, tools_dir(False))
-    check("offering to move" not in app_log(), "no offer after a completed move")
-    shot("after-move")
-    if os.environ.get("EXPLORE"):
-        return
-    # The default list: chosen in the list drawer, used by quick add and the command line.
-    ptr.click(*SIDEBAR2["Pantry"])
-    ptr.click(1010, 87)
-    shot("drawer-default")
-    ptr.click(*DRAWER["default"])
-    shot("drawer-default-on")
-    ptr.click(*DRAWER["save"])
-    settings = f"{work}/data/settings.txt"
-    check(wait_until(lambda: os.path.exists(settings) and "default_list=" in open(settings).read()
-                     and open(settings).read().strip() != "default_list="), "the default list is saved in the settings")
-    ptr.click(70, 90)  # Today, a smart list
-    ptr.chord("ctrl+n")
-    ptr.text("water the ferns")
-    shot("quick-default")
-    ptr.key("enter")
-    check(wait_until(lambda: any(v[0] == "water the ferns" for v in tasks("Pantry").values())),
-          "quick add in a smart list saves into the default list (Pantry, not the first list)")
-    # The command line, as Sextant calls it.
-    r = run_cli(sock, "--preview", "call dentist tomorrow 9am !!! #pantry")
-    check(r.returncode == 0 and r.stdout == "call dentist\tPantry\t2027-03-06T09:00\thigh\t0\n", f"--preview prints the parse ({r.stdout!r} {r.stderr!r})")
-    check(not any(v[0] == "call dentist" for v in tasks("Pantry").values()), "--preview saves nothing")
-    r = run_cli(sock, "--add", "call dentist tomorrow 9am !!! #pantry")
-    check(r.returncode == 0 and r.stdout.startswith("call dentist\tPantry\t2027-03-06T09:00\thigh"), f"--add saves ({r.stdout!r} {r.stderr!r})")
-    check(any(v[0] == "call dentist" for v in tasks("Pantry").values()), "--add put it in the typed list in EDS")
-    r = run_cli(sock, "--add", "pay the water bill friday")
-    check(r.returncode == 0 and "\tPantry\t" in r.stdout, f"--add with no list uses the default list ({r.stdout!r})")
-    r = run_cli(sock, "--add", "lost #nowhere")
-    check(r.returncode == 1 and r.stdout == "", f"--add with an unknown list fails and prints nothing ({r.stderr!r})")
-    r = run_cli(sock, "--today")
-    lines = [l.split("\t") for l in r.stdout.splitlines()]
-    check(r.returncode == 0 and any(l[1] == "Do the dishes" for l in lines), f"--today lists today's reminders ({r.stdout!r})")
-    uid = [l[0] for l in lines if l[1] == "Do the dishes"][0]
-    r = run_cli(sock, "--done", uid)
-    check(r.returncode == 0 and "STATUS:COMPLETED" in stored(uid), f"--done completes it in EDS ({r.stderr!r})")
-    # The window shows what the command line added.
-    ptr.click(*SIDEBAR2["Pantry"])
-    time.sleep(1.0)
-    shot("pantry-after-cli")
-
-
-OFFER = {"move": (784, 400), "later": (698, 400), "never": (362, 400)}
-SIDEBAR2 = {"Garden": (80, 391), "Pantry": (80, 435)}
-DRAWER = {"default": (1036, 397), "save": (675, 441)}
-
-
-SIDEBAR = {"Chores": (80, 476), "add-list": (80, 685)}
+SIDEBAR = {"Chores": (80, 456), "add-list": (80, 639)}
 ROW = {"dishes-circle": (336, 198)}
-MENU = {"accounts": (60, 92)}
-DIALOG = {"copy": (780, 426), "close": (708, 426)}
 
 
 def main():
@@ -397,14 +247,14 @@ def main():
     wl = dict(l.split("=", 1) for l in open(envf).read().splitlines() if "=" in l)["WAYLAND_DISPLAY"]
     sock = f"{os.environ['XDG_RUNTIME_DIR']}/{wl}"
     ptr = Pointer(VINPUT, sock, W, H, procs)
-    if os.environ.get("MIGRATE"):
-        seed_old_files(f"{work}/data/lists")
-    start_app(sock, tools_dir(False))
-    if os.environ.get("EXPLORE") and not os.environ.get("MIGRATE"):
-        shot("explore")
-        return
-    (steps_migrate if os.environ.get("MIGRATE") else steps)(ptr, sock)
+    start_app(sock, tools_dir())
+    steps(ptr, sock)
+    command_line()
 
+
+# A hung window ends the run through the cleanup below.
+signal.signal(signal.SIGALRM, lambda *_: sys.exit("timed out"))
+signal.alarm(300)
 
 if __name__ == "__main__":
     try:

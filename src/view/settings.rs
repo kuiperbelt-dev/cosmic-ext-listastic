@@ -12,20 +12,19 @@ const ALERTERS: [Alerter; 2] = [Alerter::Cosmic, Alerter::Evolution];
 
 pub fn settings(app: &App) -> Element<'_, Message> {
     let writable: Vec<_> = app.lists.iter().filter(|l| l.caps.writable).collect();
-    let names: Vec<String> = writable.iter().map(|l| l.name.clone()).collect();
+    let names: Vec<String> = writable
+        .iter()
+        .map(|l| crate::view::short(&l.name))
+        .collect();
     let chosen = app
         .default_list()
         .and_then(|d| writable.iter().position(|l| l.id == d.id));
-    let lists = settings::section().add(
-        settings::item::builder(fl!("settings-default-list"))
-            .description(fl!("settings-default-list-note"))
-            .control(super::keyed_dropdown(
-                "settings-list",
-                names,
-                chosen,
-                Message::SettingsList,
-            )),
-    );
+    let lists = settings::section()
+        .title(fl!("settings-new"))
+        .add(settings::item(
+            fl!("settings-default-list"),
+            super::keyed_dropdown("settings-list", names, chosen, Message::SettingsList),
+        ));
     widget::column::with_capacity(2)
         .spacing(theme::spacing().space_m)
         .push(lists)
@@ -72,15 +71,17 @@ fn alerts(app: &App, service: Service) -> Element<'_, Message> {
         col = col.push(text::body(note.clone()).width(Length::Fill));
     }
     section
-        .add(settings::item(
-            fl!("settings-alerts-from"),
+        .add(settings::item_row(vec![
+            text::body(fl!("settings-alerts-from"))
+                .width(Length::Fill)
+                .into(),
             super::keyed_dropdown(
                 "settings-alerts",
                 vec![fl!("alerts-cosmic-long"), fl!("alerts-evolution-long")],
                 at,
                 |i| Message::AlertsFrom(ALERTERS[i.min(ALERTERS.len() - 1)]),
             ),
-        ))
+        ]))
         .add(col)
         .into()
 }

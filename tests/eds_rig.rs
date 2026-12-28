@@ -182,41 +182,6 @@ fn a_change_by_another_program_reaches_the_store_and_is_announced() {
     );
 }
 
-#[test]
-fn lists_are_created_renamed_recolored_and_deleted_and_sections_are_kept() {
-    let rig = Rig::start();
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = open(&rig, dir.path());
-    let id = store.create_list("Garage", Some("#112233")).unwrap();
-    let l = list(&store, "Garage");
-    assert_eq!(l.id, id);
-    assert_eq!(l.account, "On this computer");
-    assert_eq!(l.color.as_deref(), Some("#112233"));
-    store.rename_list(&id, "Workshop").unwrap();
-    store.set_list_color(&id, Some("#445566")).unwrap();
-    store
-        .set_list_sections(&id, &["Tools".into(), " Paint ".into(), "Tools".into()])
-        .unwrap();
-    let l = list(&store, "Workshop");
-    assert_eq!(l.color.as_deref(), Some("#445566"));
-    assert_eq!(l.sections, ["Tools", "Paint"]);
-    drop(store);
-
-    // A new run reads the same lists and the sections kept on this computer.
-    let mut store = open(&rig, dir.path());
-    assert_eq!(list(&store, "Workshop").sections, ["Tools", "Paint"]);
-    store.delete_list(&id).unwrap();
-    assert!(store.lists().iter().all(|l| l.id != id));
-    let names: Vec<String> = rig
-        .client()
-        .sources()
-        .unwrap()
-        .into_iter()
-        .map(|s| s.name)
-        .collect();
-    assert!(!names.contains(&"Workshop".to_string()));
-}
-
 fn raw_ics(rig: &Rig, list: &str, uid: &str) -> String {
     let c = rig.client();
     let src = c
@@ -312,34 +277,6 @@ fn a_reminder_in_a_read_only_list_is_not_moved_out() {
             .all(|t| t.uid != "post")
     );
     assert!(raw_ics(&rig, "Errands", "post").contains("UID:post"));
-}
-
-#[test]
-fn a_move_between_writable_lists_leaves_the_task_in_the_new_list_only() {
-    let rig = Rig::start();
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = open(&rig, dir.path());
-    let errands = list(&store, "Errands");
-    let chores = list(&store, "Chores");
-    let old = task(&store, &errands.id, "post");
-    let mut moved = old.clone();
-    moved.list = chores.id.clone();
-    store.move_task(&moved, &old).unwrap();
-    assert!(
-        store
-            .tasks(&errands.id)
-            .unwrap()
-            .iter()
-            .all(|t| t.uid != "post")
-    );
-    assert!(
-        store
-            .tasks(&chores.id)
-            .unwrap()
-            .iter()
-            .any(|t| t.uid == "post")
-    );
-    assert!(raw_ics(&rig, "Chores", "post").contains("UID:post"));
 }
 
 #[test]

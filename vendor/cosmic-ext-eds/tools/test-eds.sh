@@ -21,7 +21,7 @@
 #   test-eds.sh run [--empty] -- PROGRAM ARGS...
 #                                      start, run PROGRAM with the private environment, stop
 #   test-eds.sh test [cargo test args] the eds-calendar crate's rig tests (each starts its own rig, about
-#                                      8 minutes); RIG_ALL=1 runs the failure tests on every kind of edit
+#                                      8 minutes)
 #   test-eds.sh test-alerts [args]     the alert service's rig tests (a few minutes: one waits out a snooze)
 #
 
@@ -434,7 +434,7 @@ cmd_test() {
     check_python
     cd "$REPO"
     # cargo and the rigs it starts keep the real HOME; every rig makes its own scratch folder.
-    cargo test -p eds-calendar --features rig --test rig --test rig_tasks --test rig_task_writes --test rig_following --test rig_undo --test rig_series --test rig_safe --test rig_kept --test rig_others --test rig_reset --test rig_spread --test rig_waiting --test rig_half --test rig_move --test rig_rules --test rig_invite --test rig_watch --test rig_health --test rig_color --test rig_evolution --test rig_slow --test rig_lost "$@" -- --test-threads=1
+    cargo test -p eds-calendar --features rig --test rig --test rig_tasks --test rig_task_writes --test rig_following --test rig_safe --test rig_kept --test rig_others --test rig_spread --test rig_waiting --test rig_move --test rig_invite --test rig_watch --test rig_health --test rig_lost "$@" -- --test-threads=1
 }
 
 cmd_test_alerts() {

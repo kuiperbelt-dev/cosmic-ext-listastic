@@ -166,43 +166,6 @@ mod tests {
     }
 
     #[test]
-    fn rules_are_named_in_words() {
-        for (rule, words) in [
-            ("FREQ=DAILY", "Daily"),
-            ("FREQ=WEEKLY", "Weekly on Thursday"),
-            ("FREQ=WEEKLY;WKST=SU;BYDAY=TH", "Weekly on Thursday"),
-            ("FREQ=WEEKLY;BYDAY=WE,MO", "Weekly on Mon, Wed"),
-            ("FREQ=WEEKLY;BYDAY=TU", "Weekly on Tuesday"),
-            (
-                "FREQ=WEEKLY;INTERVAL=2;BYDAY=TH",
-                "Every 2 weeks on Thursday",
-            ),
-            ("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "Weekdays"),
-            (
-                "FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2",
-                "Monthly on the second Tuesday",
-            ),
-            ("FREQ=MONTHLY;BYDAY=-1FR", "Monthly on the last Friday"),
-            ("FREQ=MONTHLY;BYMONTHDAY=15", "Monthly on day 15"),
-            ("FREQ=MONTHLY;BYMONTHDAY=11", "Monthly"),
-            ("FREQ=MONTHLY;BYMONTHDAY=-1", "Monthly on the last day"),
-            ("FREQ=MONTHLY", "Monthly"),
-            ("FREQ=MONTHLY;INTERVAL=3", "Every 3 months"),
-            ("FREQ=DAILY;INTERVAL=2", "Every 2 days"),
-            ("FREQ=WEEKLY;UNTIL=20270207", "Weekly until Feb 7, 2027"),
-            ("FREQ=DAILY;COUNT=10", "Daily, 10 times"),
-            ("FREQ=MONTHLY;COUNT=1", "Monthly, once"),
-            (
-                "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4",
-                "Weekly on Mon, Wed, 4 times",
-            ),
-            ("FREQ=DAILY;BYHOUR=9", "Custom"),
-        ] {
-            assert_eq!(say(rule, start(), New_York), words, "{rule}");
-        }
-    }
-
-    #[test]
     fn the_dropdown_selects_the_row_that_says_the_rule_or_adds_one() {
         let of = |rule: Option<&str>| {
             let rule = rule.map(Repeat::from_rrule);

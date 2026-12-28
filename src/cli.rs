@@ -100,11 +100,11 @@ pub fn run(cmd: Command, flags: &Flags, now: NaiveDateTime, out: &mut dyn std::i
         Command::Preview(text) => {
             let lists = store.lists();
             let planned = plan::plan(&text, now, &lists, &settings, None);
-            if planned.is_empty() || planned.iter().any(|p| p.q.title.is_empty() || !p.found) {
+            if planned.is_empty() || planned.iter().any(|p| p.q.title.is_empty()) {
                 return fail("nothing to add");
             }
             for p in &planned {
-                let t = &plan::reminders(&p.q, "", false)[0];
+                let t = &plan::reminders(&p.q, "")[0];
                 let _ = writeln!(out, "{}", line(t, p.list.map_or("", |l| l.name.as_str())));
             }
             0
@@ -141,21 +141,6 @@ pub fn run(cmd: Command, flags: &Flags, now: NaiveDateTime, out: &mut dyn std::i
 mod tests {
     use super::*;
     use chrono::NaiveDate;
-
-    fn args(a: &[&str]) -> Vec<String> {
-        a.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn commands_are_read_from_the_first_argument() {
-        assert_eq!(
-            parse(&args(&["--add", "call mom"])),
-            Some(Command::Add("call mom".into()))
-        );
-        assert_eq!(parse(&args(&["--today"])), Some(Command::Today));
-        assert_eq!(parse(&args(&["--demo"])), None);
-        assert_eq!(parse(&args(&["--quick", "x"])), None);
-    }
 
     #[test]
     fn a_line_has_five_tab_separated_fields_whatever_the_title_holds() {

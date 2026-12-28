@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use eds_calendar::alerts::EXTRAS_DIR;
 use eds_calendar::{Client, Config, Handle, Kind, Reply, Request, Source};
 use reminders_core::{Caps, Extras};
 
-use crate::cards::LISTASTIC_APP;
 use crate::kept::{self, Book};
 use crate::log;
 use crate::reminder::Reminder;
@@ -29,7 +29,7 @@ const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
 pub fn extras_path(data_home: &Path) -> PathBuf {
     match std::env::var_os("LISTASTIC_DATA_DIR") {
         Some(lists) => PathBuf::from(lists).with_file_name("eds-extras.txt"),
-        None => data_home.join(LISTASTIC_APP).join("eds-extras.txt"),
+        None => data_home.join(EXTRAS_DIR).join("eds-extras.txt"),
     }
 }
 

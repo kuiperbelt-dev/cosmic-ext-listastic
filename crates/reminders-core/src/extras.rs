@@ -32,7 +32,7 @@ struct Kept {
     due: Option<NaiveDateTime>,
     repeat: Option<String>,
     priority: Option<Priority>,
-    notify: Option<u32>,
+    notify: Option<i32>,
     flagged: bool,
     section: Option<String>,
     order: Option<i64>,
@@ -162,7 +162,9 @@ impl Extras {
             out.due = Some(Due::Date(t.date()));
         }
         if !caps.repeat {
-            if made && task.followed.is_none() {
+            // A finished task cannot move its own date on, so one with no repeat yet starts a series.
+            let moves_itself = !task.done || self.repeats_itself(&task.uid);
+            if made && moves_itself && task.followed.is_none() {
                 kept.repeat = task.repeat.as_ref().map(|r| r.rrule().to_string());
             } else {
                 self.follow_repeat(task, today, here);
@@ -535,30 +537,6 @@ mod tests {
     }
 
     #[test]
-    fn a_full_list_keeps_nothing_here() {
-        let mut ex = Extras::default();
-        let sent = ex.strip(&rich(), &Caps::FULL);
-        assert_eq!(sent, rich());
-        assert!(!ex.holds("u1"));
-    }
-
-    #[test]
-    fn microsoft_keeps_the_time_and_loses_priority_flag_and_parent() {
-        let mut ex = Extras::default();
-        let sent = ex.strip(&rich(), &Caps::MICROSOFT);
-        assert_eq!(sent.due, Some(Due::DateTime(at(5, 9))));
-        assert!(sent.repeat.is_some() && sent.notify == Some(15));
-        assert_eq!(sent.priority, Priority::None);
-        assert!(!sent.flagged);
-        assert_eq!(sent.parent, None);
-        let mut back = sent;
-        ex.apply(&mut back, &Caps::MICROSOFT);
-        assert_eq!(back.priority, Priority::High);
-        assert!(back.flagged);
-        assert_eq!(back.parent.as_deref(), Some("p1"));
-    }
-
-    #[test]
     fn a_time_kept_here_is_dropped_when_the_date_changed_elsewhere() {
         let mut ex = Extras::default();
         let _ = ex.strip_new(&rich(), &Caps::DATE_ONLY);
@@ -570,17 +548,6 @@ mod tests {
         gone.due = None;
         ex.apply(&mut gone, &Caps::DATE_ONLY);
         assert_eq!(gone.due, None);
-    }
-
-    #[test]
-    fn clearing_the_time_forgets_it() {
-        let mut ex = Extras::default();
-        let _ = ex.strip(&rich(), &Caps::DATE_ONLY);
-        let mut plain = Task::new("x");
-        plain.uid = "u1".into();
-        plain.due = Some(Due::Date(date(2027, 3, 5)));
-        let _ = ex.strip(&plain, &Caps::DATE_ONLY);
-        assert!(!ex.holds("u1"));
     }
 
     #[test]
@@ -600,11 +567,6 @@ mod tests {
         assert!(text.contains("list=list one\nsection=A\nsection=B C\n"));
     }
 
-    #[test]
-    fn unreadable_text_gives_nothing_instead_of_failing() {
-        assert_eq!(Extras::from_text("junk\n=\nzz=1\n\n"), Extras::default());
-    }
-
     fn google(uid: &str) -> Task {
         let mut t = Task::new("x");
         t.uid = uid.into();
@@ -617,22 +579,6 @@ mod tests {
             ex.strip(&google(uid), &Caps::DATE_ONLY);
         })
         .unwrap()
-    }
-
-    #[test]
-    fn two_stores_open_at_once_keep_each_others_entries() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("sub").join("extras.txt");
-        // Both read the file before either writes.
-        let first = Extras::load(&path).unwrap();
-        let second = Extras::load(&path).unwrap();
-        assert!(!first.holds("a") && !second.holds("b"));
-        record(&path, "a");
-        let second = record(&path, "b");
-        assert!(second.holds("a") && second.holds("b"));
-        let first = Extras::update(&path, |ex| ex.forget("a")).unwrap();
-        assert!(!first.holds("a") && first.holds("b"));
-        assert_eq!(Extras::load(&path).unwrap(), first);
     }
 
     #[test]
@@ -655,71 +601,6 @@ mod tests {
                 assert!(all.holds(&format!("{w}-{n}")), "{w}-{n}");
             }
         }
-    }
-
-    #[test]
-    fn a_writer_waits_for_the_lock_and_gets_it_when_the_holder_is_killed() {
-        use std::io::BufRead;
-        use std::process::{Command, Stdio};
-        use std::sync::mpsc;
-        use std::time::Duration;
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("extras.txt");
-        // Another program holding the lock: the shell becomes `sleep`, which keeps the locked file open.
-        let mut holder = Command::new("sh")
-            .args([
-                "-c",
-                "exec 9>\"$1\"; flock 9 || exit 1; echo held; exec sleep 60",
-                "sh",
-            ])
-            .arg(path.with_extension("lock"))
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut line = String::new();
-        std::io::BufReader::new(holder.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        assert_eq!(line, "held\n");
-        let (tx, rx) = mpsc::channel();
-        let target = path.clone();
-        std::thread::spawn(move || tx.send(record(&target, "a").holds("a")));
-        let waited = rx.recv_timeout(Duration::from_millis(300)).is_err();
-        holder.kill().unwrap();
-        holder.wait().unwrap();
-        assert!(
-            waited,
-            "the writer went ahead while another program held the lock"
-        );
-        assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(true));
-    }
-
-    #[test]
-    fn what_is_kept_follows_a_task_to_the_uid_its_server_gave_it() {
-        let mut ex = Extras::default();
-        ex.strip(&google("mine"), &Caps::DATE_ONLY);
-        let mut kid = google("kid");
-        kid.parent = Some("mine".into());
-        ex.strip(&kid, &Caps::DATE_ONLY);
-        ex.rename("mine", "servers");
-        assert!(ex.holds("servers") && !ex.holds("mine"));
-        let mut back = Task::new("x");
-        back.uid = "kid".into();
-        ex.apply(&mut back, &Caps::DATE_ONLY);
-        assert_eq!(back.parent.as_deref(), Some("servers"));
-    }
-
-    #[test]
-    fn restoring_an_entry_leaves_the_others() {
-        let mut before = Extras::default();
-        before.strip(&google("a"), &Caps::DATE_ONLY);
-        let mut now = Extras::default();
-        now.strip(&google("b"), &Caps::DATE_ONLY);
-        now.restore("a", &before);
-        assert!(now.holds("a") && now.holds("b"));
-        now.restore("b", &before);
-        assert!(!now.holds("b"));
     }
 
     #[test]

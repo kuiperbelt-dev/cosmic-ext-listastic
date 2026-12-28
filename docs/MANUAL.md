@@ -20,14 +20,19 @@ Listastic keeps your to-do lists and reminds you of what is due. For installing 
 
 The sidebar holds five smart lists and, under them, your lists grouped by account.
 
-- **Today**: what is due today, with overdue reminders at the top.
-- **Scheduled**: everything with a date, one group per day.
+- **Today**: what is due today. Overdue reminders are at the top, then those with no time. The arrow
+  beside **Overdue** folds it away.
+- **Scheduled**: everything with a date. **Overdue** is at the top, then one group per day.
 - **All**, **Flagged**, **Completed**.
+
+The button at the far left of the header, F9 or **Show sidebar** in the View menu hides the sidebar. **Add list** and
+**Accounts…** are at its bottom.
 
 The **View** menu ends with Settings, Keyboard shortcuts and About.
 
-Search looks at titles and notes in every list. In a small window the sidebar and the list take turns; **Lists**
-goes back to the sidebar.
+Search looks at titles and notes in every list: type in the box in the header, or choose **Search…** in the Edit
+menu (Ctrl+F). In a narrow window a magnifier in the header opens the box. In a small window the sidebar and the list take turns; **Lists**
+goes back to the sidebar. Open reminders are listed first; Down or Enter goes from the box to the first one.
 
 ## Adding reminders
 
@@ -35,7 +40,8 @@ Press Ctrl+N, or click **New**. Type one line and press Enter.
 
 ![Quick add](images/quick-add.png)
 
-Recognized words are colored, and a preview shows what will be saved and in which list.
+Recognized words are colored, and a preview shows what will be saved and in which list. Click a colored word to
+keep it as text.
 
 | You type | You get |
 |---|---|
@@ -56,20 +62,23 @@ Recognized words are colored, and a preview shows what will be saved and in whic
 - Times are shown on the 12 or 24-hour clock set for the COSMIC time applet, or your region's without one.
   You can type either kind.
 - With one of your lists open, the reminder goes into that list.
-- In a smart list or in search results, it goes into the default list.
-- `#list` in the text always wins.
+- In a smart list or in search results, it goes into the default list. Until you choose one, that is the list your
+  last new reminder went into, else a list of an online account, else one on this computer.
+- `#list` in the text always wins. A `#word` that names no list stays in the title.
+- Written in Today, a reminder with no date is due today.
 - Set the default list in Settings (Ctrl+,), or with **Default list** in a list's edit panel.
 - A month without the day you named uses its last day.
 - A single day name is a date. Two or more in a row repeat weekly.
 - What is not recognized stays in the title as you typed it.
-- A time sets **Notify** to **At due time**. A date without a time does not.
+- A time sets **Notify** to **At due time**. A date without a time does not; there Notify
+  offers 9:00 on the day or the day before.
 - Shift+Enter starts a new line. A pasted list adds one reminder per line.
 - Lines that start with `-` under the first become its subtasks.
 
 ## Changing reminders
 
 - Check the circle to complete a reminder. A repeating one moves to its next date;
-  **Undo** takes that back for a few seconds.
+  Its open subtasks are checked off with it.
 - Click a reminder to open its details: date, time, notification, repeat, flag, priority, list, section,
   subtasks and notes.
 - Notes take as many lines as you like; the box scrolls.
@@ -77,19 +86,40 @@ Recognized words are colored, and a preview shows what will be saved and in whic
   takes it back out.
 - Drag a row to move it. Drop it on a section to file it there, or on a list in the sidebar to move it to that
   list.
+- Drag a list in the sidebar up or down to change the order. Each account's lists stay together.
 - Google Tasks keeps no repeat. Set one on any of its tasks, also a finished one, and it is kept on this
   computer: the next one shows on its day, and checking off a copy in Google moves it on.
 - A time and notify set on such a task stay with it from one date to the next.
+- When you check off a dated Google task, the note at the bottom can set the repeat:
+  - **Yes** answers “Repeats every week?”, asked when finished copies show a rhythm.
+  - **Repeat…** opens the task at **Repeat**.
+  - A question left unanswered twice is not asked again for that title and list.
 - **Show completed**, under a list's name, brings back what you have checked off.
-- To delete one, open it and choose **Delete reminder**. **Undo** brings it back for a few seconds.
+- To copy one, select it and press **Ctrl+C**. It pastes as text.
+- To delete one, open it and choose **Delete reminder**. Its subtasks go with it, to **Recently deleted**.
+- Ctrl+Z takes back a check-off, a move, a delete or a date change, one step after another. Ctrl+Shift+Z does
+  it again. So does **Undo** on the note that appears at the bottom.
 
 ![A list with details open](images/list-detail.png)
+
+## Recently deleted
+
+What you delete stays for 30 days in **Recently deleted**, at the bottom of the sidebar. The entry shows while
+there is something in it.
+
+- **Restore** puts a reminder back in its list, with its subtasks. If that list is gone or cannot be changed, it
+  goes to your default list.
+- **Delete forever** removes one, and **Empty…** removes all. Neither can be undone.
+- Only reminders deleted in Listastic on this computer are there. Those deleted on a phone or on the web are not.
 
 ## Lists and sections
 
 - **Add list** at the bottom of the sidebar makes a new list.
 - The pencil beside a list's name renames it, changes its color or deletes it. A deleted list can be brought
-  back with **Undo** for a few seconds.
+  back with **Undo** for a few seconds, and its reminders are in **Recently deleted**. **Delete list** is gray
+  where the list cannot be deleted.
+- Right-click a list to edit or delete it, or a reminder to check it off, flag, move, copy or delete it.
+  The **File** and **Edit** menus have **New list**, **Edit list** and **Delete list**.
 - **+ Section** adds a section to the open list.
 - The pencil beside a section renames or deletes it. Deleting a section keeps its reminders.
 - The arrow beside a section folds it. It stays folded the next time.
@@ -110,8 +140,8 @@ reason.
 A reminder notifies you if **Notify** is set on it. Giving a reminder a time for the first time sets it to
 **At due time**. Set it to **None** and it stays that way.
 
-Google Tasks cannot store a notification, so a time does not set one there. Choose one under **Notify** and it is
-kept on this computer. Evolution's reminders window does not show those.
+Google Tasks cannot store a time or a notification. A time still sets **At due time**: both are kept on this
+computer, which shows the alert. Your phone does not.
 
 Notifications come from `cosmic-ext-alerts`, a second package that Listastic starts when it opens. It works
 on the COSMIC desktop only. Clicking one opens a small
@@ -121,7 +151,7 @@ window.
 
 - **Done** (Enter) completes the selected reminder.
 - **Snooze 10 min** (S) and **Snooze…** (M) ask for it to come back later.
-- **Later** (Esc) closes the window and changes nothing.
+- **Close** (Esc) closes the window and changes nothing.
 
 ### Who shows alerts
 
@@ -142,14 +172,17 @@ Ctrl+? lists these in the app.
 |---|---|---|
 | Window | Ctrl+N | New reminder |
 | Window | Ctrl+F | Search |
+| Window | F9 | Show sidebar |
 | Window | Ctrl+, | Settings |
 | Window | Ctrl+? | Keyboard shortcuts |
 | Window | Esc | Close what is open |
 | Window | Ctrl+W, Ctrl+Q | Close, quit |
-| List | Up, Down | Select |
-| List | Alt+Up, Alt+Down | Move |
+| List | ↑, ↓ | Select |
+| List | Alt+↑, Alt+↓ | Move |
 | List | Space | Check off or reopen |
 | List | Enter, F2 | Edit the title |
+| List | →, Ctrl+E | Go to the details |
+| List | Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
 | Editing a title | Enter | Finish and start a new reminder |
 | Editing a title | Tab, Shift+Tab | Make a subtask, take it back out |
 | Quick add | Enter | Add |

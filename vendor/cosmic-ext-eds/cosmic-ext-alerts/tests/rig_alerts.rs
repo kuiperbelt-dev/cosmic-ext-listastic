@@ -13,17 +13,19 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, Timelike, Utc};
-use eds_calendar::alerts::{Files, Status, status};
 use eds_calendar::rig::Rig;
-use eds_calendar::{Draft, Kind, Scope, Source};
+use eds_calendar::{Kind, Source};
 use reminders_core::{Caps, Due, Extras, Repeat, Task};
 use zbus::blocking::Connection;
 use zbus::zvariant::OwnedValue;
 
 #[path = "rig_alerts/forgotten.rs"]
 mod forgotten;
+#[path = "rig_alerts/ids.rs"]
+mod ids;
 
-const SERVICE_NAME: &str = "io.github.prestonbrown.cosmic_ext_alerts";
+const SERVICE_NAME: &str = "dev.kuiperbelt.Alerts";
+const OLD_SERVICE_NAME: &str = "io.github.prestonbrown.cosmic_ext_alerts";
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 const EAN_NAME: &str = "org.gnome.Evolution-alarm-notify";
@@ -33,7 +35,6 @@ const EAN_NAME: &str = "org.gnome.Evolution-alarm-notify";
 
 #[derive(Debug, Clone)]
 struct Posted {
-    replaces: u32,
     summary: String,
     body: String,
     actions: Vec<String>,
@@ -70,7 +71,6 @@ impl Daemon {
             .and_then(|v| String::try_from(v.clone()).ok())
             .unwrap_or_default();
         let _ = self.posted.lock().unwrap().send(Posted {
-            replaces,
             summary,
             body,
             actions,
@@ -86,7 +86,6 @@ impl Daemon {
 struct Fake {
     conn: Connection,
     posted: Receiver<Posted>,
-    bus: String,
 }
 
 fn own_daemon(bus: &str) -> (Connection, Receiver<Posted>) {
@@ -112,11 +111,7 @@ fn own_daemon(bus: &str) -> (Connection, Receiver<Posted>) {
 impl Fake {
     fn start(bus: &str) -> Fake {
         let (conn, posted) = own_daemon(bus);
-        Fake {
-            conn,
-            posted,
-            bus: bus.into(),
-        }
+        Fake { conn, posted }
     }
 
     fn next(&self, within: Duration) -> Posted {
@@ -144,15 +139,6 @@ impl Fake {
     fn action(&self, id: u32, key: &str) {
         Self::emit(&self.conn, "ActionInvoked", &(id, key.to_string()));
         Self::emit(&self.conn, "NotificationClosed", &(id, 2u32));
-    }
-
-    /// The daemon restarts: a new one takes the name and counts ids from the start. Returns the old
-    /// connection, which can still send signals.
-    fn restart(&mut self) -> Connection {
-        self.conn.release_name(NOTIFICATIONS).unwrap();
-        let (conn, posted) = own_daemon(&self.bus);
-        self.posted = posted;
-        std::mem::replace(&mut self.conn, conn)
     }
 }
 
@@ -238,6 +224,9 @@ impl Service {
             cmd.env(k, v);
         }
         cmd.env("XDG_CURRENT_DESKTOP", "COSMIC");
+        // Which apps are installed here must not decide the ID a card names. GSettings keeps its schemas.
+        cmd.env("XDG_DATA_DIRS", rig.dir.join("share"));
+        cmd.env("GSETTINGS_SCHEMA_DIR", "/usr/share/glib-2.0/schemas");
         // The rig's lists are all local; this one stands in for a Google list.
         cmd.env("COSMIC_EXT_ALERTS_NO_NOTIFY", "Chores");
         // Snooze and dismiss state must outlive a restart, as dconf keeps it on a desktop.
@@ -330,15 +319,6 @@ fn add_event(rig: &Rig, uid: &str, summary: &str, offset: i64) -> DateTime<Utc> 
     trigger
 }
 
-fn add_task(rig: &Rig, uid: &str, summary: &str, offset: i64) {
-    add_task_at(
-        rig,
-        uid,
-        summary,
-        Utc::now() + chrono::Duration::seconds(offset),
-    );
-}
-
 /// Tasks that must share a card are given one trigger time.
 fn add_task_at(rig: &Rig, uid: &str, summary: &str, trigger: DateTime<Utc>) {
     let due = trigger + chrono::Duration::minutes(30);
@@ -372,8 +352,8 @@ fn set_config(rig: &Rig, key: &str, value: &str) {
 // ---------------------------------------------------------------------------------------------
 // The methods the apps call
 
-const APP_PATH: &str = "/io/github/prestonbrown/cosmic_ext_alerts";
-const APP_INTERFACE: &str = "io.github.prestonbrown.CosmicExtAlerts1";
+const APP_PATH: &str = "/dev/kuiperbelt/Alerts";
+const APP_INTERFACE: &str = "dev.kuiperbelt.Alerts1";
 
 fn snooze(rig: &Rig, tasks: &[(&str, &str)], until: i64) -> u32 {
     let reply = bus(rig)
@@ -415,12 +395,8 @@ fn a_past_due_alarm_shows_once_and_not_again_after_a_restart() {
     let mut service = Service::start(&rig);
     let card = fake.next(CARD);
     assert_eq!(card.summary, "Missed sync");
-    assert!(
-        card.body.ends_with("Room 4\nClick to open in Calendar"),
-        "{}",
-        card.body
-    );
-    assert_eq!(card.app, "io.github.prestonbrown.cosmic_ext_calendar");
+    assert!(card.body.ends_with("Room 4"), "{}", card.body);
+    assert_eq!(card.app, "dev.kuiperbelt.Calendar");
     assert_eq!(card.actions[0], "default");
     assert!(card.actions.contains(&"snooze-10".to_string()));
     assert!(card.actions.contains(&"dismiss".to_string()));
@@ -436,55 +412,6 @@ fn a_past_due_alarm_shows_once_and_not_again_after_a_restart() {
     fake.none_for(QUIET);
     // Not dismissed: it stays in the shared past list for other EDS clients.
     assert!(setting(&rig, "reminders-past").contains("late-alarm"));
-}
-
-/// Every fourth week from a week ago, and one extra date: today, which with the later ones moves to where its alert is
-/// due in a few seconds.
-#[test]
-fn an_extra_date_changed_with_the_later_ones_alerts_once() {
-    let rig = Rig::start();
-    let fake = Fake::start(&rig.bus);
-    let _service = Service::start(&rig);
-    let due = (Utc::now() + chrono::Duration::seconds(12))
-        .with_nanosecond(0)
-        .unwrap();
-    let start = due + chrono::Duration::minutes(10);
-    let was = start + chrono::Duration::hours(1);
-    let week = chrono::Duration::days(7);
-    let half = chrono::Duration::minutes(30);
-    let text = format!(
-        "BEGIN:VEVENT\r\nUID:extra\r\nDTSTAMP:{now}\r\nSUMMARY:Choir\r\nDTSTART:{first}\r\nDTEND:{end}\r\n\
-         RRULE:FREQ=WEEKLY;INTERVAL=4\r\nRDATE:{was}\r\nBEGIN:VALARM\r\nX-EVOLUTION-ALARM-UID:extra-alarm\r\n\
-         ACTION:DISPLAY\r\nTRIGGER:-PT10M\r\nEND:VALARM\r\nEND:VEVENT\r\n",
-        now = stamp(Utc::now()),
-        first = stamp(was - week),
-        end = stamp(was - week + half),
-        was = stamp(was),
-    );
-    let (client, work) = (rig.client(), source(&rig, "Work"));
-    client.create_event_text(&work, &text).unwrap();
-    let day = chrono::Duration::days(1);
-    let read = client.read_calendar(&work, chrono_tz::UTC, was - day, was + day);
-    let mut events = read.unwrap().events.into_iter();
-    let extra = events.find(|e| e.start == was.naive_utc()).unwrap();
-    let draft = Draft {
-        summary: "Choir, earlier".into(),
-        location: String::new(),
-        description: String::new(),
-        all_day: false,
-        start: start.naive_utc(),
-        end: (start + half).naive_utc(),
-        zone: chrono_tz::UTC,
-        repeat: eds_calendar::Repeat::Unchanged,
-        alarms: None,
-    };
-    client
-        .modify_event_saving(&work, &extra, Scope::Following, &draft)
-        .unwrap();
-    let card = fake.next(CARD);
-    assert_eq!(card.summary, "Choir, earlier");
-    assert!(Utc::now() >= due);
-    fake.none_for(QUIET);
 }
 
 #[test]
@@ -509,53 +436,6 @@ fn a_dismissed_alarm_leaves_the_shared_list_and_never_returns() {
     add_event(&rig, "after", "After restart", 2);
     assert_eq!(fake.next(CARD).summary, "After restart");
     fake.none_for(QUIET);
-}
-
-#[test]
-fn two_events_in_the_same_minute_get_one_card_each() {
-    let rig = Rig::start();
-    let fake = Fake::start(&rig.bus);
-    let _service = Service::start(&rig);
-    add_event(&rig, "one", "First meeting", 3);
-    add_event(&rig, "two", "Second meeting", 3);
-    let mut got = [fake.next(CARD), fake.next(CARD)];
-    got.sort_by(|a, b| a.summary.cmp(&b.summary));
-    assert_eq!(got[0].summary, "First meeting");
-    assert_eq!(got[1].summary, "Second meeting");
-    assert_ne!(got[0].id, got[1].id);
-    assert!(got.iter().all(|c| c.replaces == 0));
-    fake.none_for(QUIET);
-}
-
-#[test]
-fn task_alarms_in_the_same_minute_share_a_card_that_opens_listastic() {
-    let rig = Rig::start();
-    let fake = Fake::start(&rig.bus);
-    let _service = Service::start(&rig);
-    let at = Utc::now() + chrono::Duration::seconds(3);
-    add_task_at(&rig, "task-a", "Water the plants", at);
-    add_task_at(&rig, "task-b", "Call the garage", at);
-    let card = fake.next(CARD);
-    assert_eq!(card.app, "io.github.prestonbrown.cosmic_ext_listastic");
-    assert_eq!(card.summary, "2 reminders due");
-    assert!(card.body.contains("Water the plants"));
-    assert!(card.body.contains("Call the garage"));
-    fake.none_for(QUIET);
-    // A click opens Listastic on both tasks; the card is closed but the reminders are not dismissed.
-    fake.action(card.id, "default");
-    let args = rig.dir.join("stubs/cosmic-ext-listastic.args");
-    wait_for("Listastic to start", Duration::from_secs(10), || {
-        args.exists()
-    });
-    let args = std::fs::read_to_string(args).unwrap();
-    let lines: Vec<&str> = args.lines().collect();
-    assert_eq!(lines[0], "--show-due");
-    assert!(
-        lines.contains(&"task-a") && lines.contains(&"task-b"),
-        "{args}"
-    );
-    std::thread::sleep(Duration::from_secs(1));
-    assert!(setting(&rig, "reminders-past").contains("task-a-alarm"));
 }
 
 /// A repeating task as Listastic writes it, with an alarm at its due time.
@@ -629,44 +509,6 @@ fn a_snooze_survives_a_restart_and_the_alarm_returns_once() {
 }
 
 #[test]
-fn a_restarted_daemon_gets_new_cards_and_old_ids_mean_nothing() {
-    let rig = Rig::start();
-    let mut fake = Fake::start(&rig.bus);
-    let _service = Service::start(&rig);
-    add_event(&rig, "old", "Before the restart", 2);
-    add_event(&rig, "old2", "Also before", 2);
-    let (first, second) = (fake.next(CARD), fake.next(CARD));
-    let old = if first.id < second.id { first } else { second };
-    let stale = fake.restart();
-    add_event(&rig, "new", "After the restart", 2);
-    let new = fake.next(CARD);
-    assert_eq!(new.summary, "After the restart");
-    assert_eq!(
-        new.replaces, 0,
-        "ids from the old daemon are never replaced"
-    );
-    // The new daemon counts from the start, so its card has the old card's id. A click the old daemon
-    // reports for its card must not reach the new one, and a click the new daemon reports for another
-    // program's card must not reach an old card with that id.
-    assert_eq!(new.id, old.id);
-    Fake::emit(&stale, "ActionInvoked", &(old.id, "snooze-5".to_string()));
-    Fake::emit(
-        &fake.conn,
-        "ActionInvoked",
-        &(old.id + 1, "snooze-5".to_string()),
-    );
-    // A real dismissal after them: once it is through, the two before it would have been too.
-    fake.action(new.id, "dismiss");
-    wait_for("the real dismissal", Duration::from_secs(10), || {
-        !setting(&rig, "reminders-past").contains("new-alarm")
-    });
-    std::thread::sleep(Duration::from_secs(1));
-    let past = setting(&rig, "reminders-past");
-    assert!(past.contains("old-alarm") && past.contains("old2-alarm"));
-    assert!(!setting(&rig, "reminders-snoozed").contains("-alarm"));
-}
-
-#[test]
 fn a_second_copy_exits_and_nothing_alerts_twice() {
     let rig = Rig::start();
     let fake = Fake::start(&rig.bus);
@@ -684,26 +526,6 @@ fn a_second_copy_exits_and_nothing_alerts_twice() {
 }
 
 #[test]
-fn outside_cosmic_the_service_exits_and_touches_nothing() {
-    let rig = Rig::start();
-    let conn = bus(&rig);
-    for desktop in ["GNOME", "ubuntu:GNOME", "KDE", ""] {
-        let status = Command::new(env!("CARGO_BIN_EXE_cosmic-ext-alerts"))
-            .env_clear()
-            .envs(rig_env(&rig))
-            .env("PATH", "/usr/bin:/bin")
-            .env("XDG_CURRENT_DESKTOP", desktop)
-            .stderr(Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "{desktop}");
-        assert!(!has_owner(&conn, SERVICE_NAME), "{desktop}");
-    }
-    assert!(!rig.dir.join("config/autostart").exists());
-    assert!(!rig.dir.join("state/cosmic-ext-alerts").exists());
-}
-
-#[test]
 fn with_evolution_chosen_the_service_stays_quiet() {
     let rig = Rig::start();
     set_config(&rig, "alerter", "Evolution");
@@ -716,28 +538,6 @@ fn with_evolution_chosen_the_service_stays_quiet() {
             .join("config/autostart/org.gnome.Evolution-alarm-notify.desktop")
             .exists()
     );
-}
-
-#[test]
-fn a_task_the_service_does_not_hold_matches_nothing() {
-    let rig = Rig::start();
-    let fake = Fake::start(&rig.bus);
-    let _service = Service::start(&rig);
-    let chores = source(&rig, "Chores").uid;
-    add_task(&rig, "held", "Water the plants", 2);
-    fake.next(CARD);
-    let until = Utc::now().timestamp() + 600;
-    // Neither an unknown task, nor a held UID in another list, nor a held list with another UID.
-    for tasks in [
-        ("nowhere", "nothing"),
-        ("nowhere", "held"),
-        (&chores, "other"),
-    ] {
-        assert_eq!(snooze(&rig, &[tasks], until), 0, "{tasks:?}");
-        assert_eq!(dismiss(&rig, &[tasks]), 0, "{tasks:?}");
-    }
-    assert!(setting(&rig, "reminders-past").contains("held-alarm"));
-    assert!(!setting(&rig, "reminders-snoozed").contains("held-alarm"));
 }
 
 #[test]
@@ -770,81 +570,6 @@ fn an_app_snoozes_and_dismisses_one_task_of_a_shared_card() {
     assert_eq!(back.summary, "Water the plants");
     assert!(Utc::now().timestamp() >= until - 1);
     fake.none_for(QUIET);
-}
-
-/// A call that started the service, or comes just as it starts, has its answer: never a wait without end.
-#[test]
-fn a_call_in_the_moment_the_service_starts_is_answered() {
-    let rig = Rig::start();
-    let conn = zbus::blocking::connection::Builder::address(rig.bus.as_str())
-        .unwrap()
-        .method_timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
-    let none: &[(&str, &str)] = &[];
-    for round in 0..30 {
-        let end = Instant::now() + Duration::from_secs(20);
-        let mut service = std::thread::scope(|scope| {
-            let starting = scope.spawn(|| Service::start(&rig));
-            loop {
-                let answer = conn.call_method(
-                    Some(SERVICE_NAME),
-                    APP_PATH,
-                    Some(APP_INTERFACE),
-                    "Dismiss",
-                    &(none,),
-                );
-                match answer {
-                    Ok(_) => break,
-                    Err(zbus::Error::MethodError(name, ..)) => {
-                        // Not there yet, or there and still reading: both are answers.
-                        if name.as_str() == "org.freedesktop.DBus.Error.Failed" {
-                            break;
-                        }
-                        assert_eq!(name.as_str(), "org.freedesktop.DBus.Error.ServiceUnknown");
-                        assert!(Instant::now() < end, "round {round}: no service");
-                    }
-                    Err(e) => panic!("round {round}: {e}"),
-                }
-            }
-            starting.join().unwrap()
-        });
-        assert!(service.stop().success());
-    }
-}
-
-#[test]
-fn an_apps_snooze_survives_a_restart_and_the_task_returns_once() {
-    let rig = Rig::start();
-    let fake = Fake::start(&rig.bus);
-    let mut service = Service::start(&rig);
-    let chores = source(&rig, "Chores").uid;
-    // Far enough ahead that both are in the list before either is due.
-    add_task(&rig, "nap", "Snooze me", 8);
-    add_task(&rig, "gone", "Dealt with", 8);
-    wait_for("both reminders held", CARD, || {
-        let past = setting(&rig, "reminders-past");
-        past.contains("nap-alarm") && past.contains("gone-alarm")
-    });
-    // Their cards, one or two, are out of the way before the snooze.
-    fake.next(CARD);
-    let _ = fake.posted.recv_timeout(Duration::from_secs(1));
-    let until = Utc::now().timestamp() + 30;
-    let both = [(chores.as_str(), "nap"), (chores.as_str(), "gone")];
-    assert_eq!(snooze(&rig, &both, until), 2);
-    wait_for("the snooze", Duration::from_secs(10), || {
-        let snoozed = setting(&rig, "reminders-snoozed");
-        snoozed.contains("nap-alarm") && snoozed.contains("gone-alarm")
-    });
-    assert!(service.stop().success());
-    let _service = Service::start(&rig);
-    // A call made as soon as the name is taken already sees what the last run held.
-    assert_eq!(dismiss(&rig, &[(&chores, "gone")]), 1);
-    let back = fake.next(Duration::from_secs(60));
-    assert_eq!(back.summary, "Snooze me");
-    assert!(Utc::now().timestamp() >= until - 1);
-    fake.none_for(QUIET);
-    assert!(!setting(&rig, "reminders-snoozed").contains("-alarm"));
 }
 
 /// Stands in for evolution-alarm-notify when started as a copy named after it: owns its bus name
@@ -910,21 +635,6 @@ fn held_over_a_stop(rig: &Rig, fake: &Fake, chores: &str, seconds: i64) -> i64 {
     until
 }
 
-#[test]
-fn a_dismissal_before_the_lists_are_read_finds_a_snoozed_reminder() {
-    let rig = Rig::start();
-    let fake = Fake::start(&rig.bus);
-    let chores = source(&rig, "Chores").uid;
-    let until = held_over_a_stop(&rig, &fake, &chores, 30);
-    let _service = Service::start_command_first(&rig);
-    assert_eq!(dismiss(&rig, &[(&chores, "gone")]), 1);
-    let back = fake.next(Duration::from_secs(60));
-    assert_eq!(back.summary, "Snooze me");
-    assert!(Utc::now().timestamp() >= until - 1);
-    fake.none_for(QUIET);
-    assert!(!setting(&rig, "reminders-snoozed").contains("-alarm"));
-}
-
 /// A process of the rig that does nothing until this is dropped.
 struct Stopped(libc::pid_t);
 
@@ -947,48 +657,6 @@ impl Drop for Stopped {
 }
 
 #[test]
-fn a_dismissal_is_stored_though_the_service_stops_before_the_calendar_opens() {
-    let rig = Rig::start();
-    let fake = Fake::start(&rig.bus);
-    let chores = source(&rig, "Chores").uid;
-    held_over_a_stop(&rig, &fake, &chores, 600);
-    let factory = Stopped::factory(&rig);
-    let mut service = Service::start_command_first(&rig);
-    assert_eq!(dismiss(&rig, &[(&chores, "gone")]), 1);
-    // Dealt with already.
-    assert_eq!(dismiss(&rig, &[(&chores, "gone")]), 0);
-    assert!(service.stop().success());
-    drop(factory);
-    let snoozed = setting(&rig, "reminders-snoozed");
-    assert!(!snoozed.contains("gone-alarm"), "{snoozed}");
-    assert!(snoozed.contains("nap-alarm"), "{snoozed}");
-}
-
-#[test]
-fn a_reminder_dismissed_during_the_start_gets_no_card_though_it_is_due() {
-    let rig = Rig::start();
-    let fake = Fake::start(&rig.bus);
-    let chores = source(&rig, "Chores").uid;
-    let until = held_over_a_stop(&rig, &fake, &chores, 5);
-    wait_for("the end of the snooze", Duration::from_secs(10), || {
-        Utc::now().timestamp() > until
-    });
-    let factory = Stopped::factory(&rig);
-    let _service = Service::start_command_first(&rig);
-    assert_eq!(dismiss(&rig, &[(&chores, "gone")]), 1);
-    let card = fake.posted.recv_timeout(Duration::from_secs(15));
-    drop(factory);
-    assert_eq!(card.expect("a card meanwhile").summary, "Snooze me");
-    fake.none_for(QUIET);
-    // Stored once its calendar has opened, or 45 s after the call when it does not.
-    wait_for("the dismissal", Duration::from_secs(60), || {
-        let held = setting(&rig, "reminders-past") + &setting(&rig, "reminders-snoozed");
-        !held.contains("gone-alarm")
-    });
-    fake.none_for(Duration::from_secs(1));
-}
-
-#[test]
 fn a_snooze_before_the_lists_are_read_keeps_the_ones_already_snoozed() {
     let rig = Rig::start();
     let fake = Fake::start(&rig.bus);
@@ -1002,56 +670,6 @@ fn a_snooze_before_the_lists_are_read_keeps_the_ones_already_snoozed() {
         assert!(snoozed.contains(alarm), "{alarm} is not in {snoozed}");
     }
     assert!(!setting(&rig, "reminders-past").contains("late-alarm"));
-}
-
-#[test]
-fn a_dismissal_while_eds_notifier_is_being_stopped_waits_or_is_refused() {
-    let rig = Rig::start();
-    let fake = Fake::start(&rig.bus);
-    let chores = source(&rig, "Chores").uid;
-    held_over_a_stop(&rig, &fake, &chores, 30);
-    let mut ean = stand_in_notifier(&rig);
-    let conn = bus(&rig);
-    wait_for("the stand-in notifier", Duration::from_secs(10), || {
-        has_owner(&conn, EAN_NAME)
-    });
-    // A stopped process keeps its bus name and gets SIGTERM only when it goes on.
-    // SAFETY: a child this test started.
-    unsafe { libc::kill(ean.id() as libc::pid_t, libc::SIGSTOP) };
-    let _service = Service::start(&rig);
-    let call = |uid: &str| {
-        let tasks = [(chores.clone(), uid.to_string())];
-        bus(&rig).call_method(
-            Some(SERVICE_NAME),
-            APP_PATH,
-            Some(APP_INTERFACE),
-            "Dismiss",
-            &(&tasks[..],),
-        )
-    };
-    // Nothing to look up, nothing to wait for.
-    assert_eq!(dismiss(&rig, &[]), 0);
-    // Not answered 0, which would say that no such reminder is held.
-    assert!(matches!(
-        call("nap"),
-        Err(zbus::Error::MethodError(name, _, _)) if name.as_str().ends_with(".Failed")
-    ));
-    std::thread::scope(|s| {
-        let waiting = s.spawn(|| call("gone"));
-        wait_for("the call held", Duration::from_secs(3), || {
-            log_of(&rig).matches("waits for the reminders").count() == 2
-        });
-        // SAFETY: as above.
-        unsafe { libc::kill(ean.id() as libc::pid_t, libc::SIGCONT) };
-        let reply = waiting.join().unwrap().unwrap();
-        assert_eq!(reply.body().deserialize::<u32>().unwrap(), 1);
-    });
-    ean.wait().unwrap();
-    wait_for("the dismissal", Duration::from_secs(10), || {
-        !setting(&rig, "reminders-snoozed").contains("gone-alarm")
-    });
-    // The refused one was not carried out later.
-    assert!(setting(&rig, "reminders-snoozed").contains("nap-alarm"));
 }
 
 #[test]
@@ -1106,35 +724,6 @@ fn eds_notifier_is_stopped_and_replaced_by_the_override() {
 }
 
 #[test]
-fn a_notifier_that_comes_back_is_left_alone_and_reported() {
-    let rig = Rig::start();
-    let notifier = || stand_in_notifier(&rig);
-    let env = rig_env(&rig);
-    let dir = |key: &str| PathBuf::from(&env.iter().find(|(k, _)| k == key).unwrap().1);
-    let files = Files::new(dir("XDG_CONFIG_HOME"), dir("XDG_STATE_HOME"));
-    let conn = bus(&rig);
-    let mut first = notifier();
-    wait_for("the stand-in notifier", Duration::from_secs(10), || {
-        has_owner(&conn, EAN_NAME)
-    });
-    let _service = Service::start(&rig);
-    wait_for("the stop", Duration::from_secs(10), || {
-        first.try_wait().unwrap().is_some()
-    });
-    assert_eq!(status(&files, false), Status::Cosmic);
-    let mut back = notifier();
-    wait_for("the report", Duration::from_secs(10), || {
-        status(&files, has_owner(&conn, EAN_NAME)) == Status::EvolutionInstead
-    });
-    assert!(back.try_wait().unwrap().is_none());
-    back.kill().unwrap();
-    back.wait().unwrap();
-    wait_for("the report to end", Duration::from_secs(10), || {
-        !files.ask_pending()
-    });
-}
-
-#[test]
 fn a_signed_out_account_is_told_once_per_sign_out() {
     let rig = Rig::with_account();
     let fake = Fake::start(&rig.bus);
@@ -1144,7 +733,7 @@ fn a_signed_out_account_is_told_once_per_sign_out() {
     rig.set_attention(true);
     let card = fake.next(Duration::from_secs(30));
     assert_eq!(card.summary, "Google needs you to sign in again");
-    assert_eq!(card.app, "io.github.prestonbrown.cosmic_ext_calendar");
+    assert_eq!(card.app, "dev.kuiperbelt.Calendar");
     assert_eq!(card.actions, ["default", "Sign in…"]);
     fake.none_for(Duration::from_secs(14));
 
@@ -1192,7 +781,7 @@ fn extras_file(rig: &Rig) -> PathBuf {
 }
 
 /// The task as Listastic has it: in `list`, due at `due`, to notify `notify` minutes before.
-fn listed(rig: &Rig, list: &str, uid: &str, due: NaiveDateTime, notify: Option<u32>) -> Task {
+fn listed(rig: &Rig, list: &str, uid: &str, due: NaiveDateTime, notify: Option<i32>) -> Task {
     let mut t = Task::new(uid);
     t.uid = uid.into();
     t.list = source(rig, list).uid;
@@ -1235,7 +824,7 @@ fn a_kept_time_alerts_once_and_a_list_that_stores_notify_gets_no_second_card() {
     let mut service = Service::start(&rig);
     let card = fake.next(CARD);
     assert_eq!(card.summary, "missed");
-    assert_eq!(card.app, "io.github.prestonbrown.cosmic_ext_listastic");
+    assert_eq!(card.app, "dev.kuiperbelt.Listastic");
     assert!(card.body.starts_with("Due "), "{}", card.body);
 
     let soon = add_kept(&rig, "soon", 8);

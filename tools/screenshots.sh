@@ -1,8 +1,8 @@
 #!/bin/bash
 # Screenshots of the window in a virtual desktop (vdesk), dark and light, with made-up demo data.
 #
-#   [SIZE=2200x1440 SCALE=2] tools/screenshots.sh OUTDIR [SCENE...]    scenes: today list-detail quick-add quick-add-google paste-list row-edit list-drawer section-new section-edit
-#                                               shortcuts about first-run long lists (none = all)
+#   [SIZE=2200x1440 SCALE=2 CORNERS=square] tools/screenshots.sh OUTDIR [SCENE...]    scenes: today list-detail quick-add quick-add-google paste-list row-edit list-drawer section-new section-edit
+#                                               settings shortcuts about first-run no-lists search search-none long lists (none = all)
 #
 # Needs a release build. Nothing here touches the live desktop: the app gets its own Wayland socket, an empty HOME
 # and a frozen clock (Monday 2026-12-21, 8:00 AM).
@@ -12,7 +12,7 @@ REPO=$(dirname "$HERE")
 BIN=${BIN:-$REPO/target/release/cosmic-ext-listastic}
 OUT=${1:?usage: screenshots.sh OUTDIR [SCENE...]}
 shift || true
-SCENES=${*:-today list-detail quick-add quick-add-google paste-list row-edit list-drawer section-new section-edit shortcuts about first-run long}
+SCENES=${*:-today list-detail quick-add quick-add-google paste-list row-edit list-drawer section-new section-edit settings shortcuts about first-run no-lists search search-none long}
 SIZE=${SIZE:-1100x720}
 SCALE=${SCALE:-1}
 [ -x "$BIN" ] || { echo "build first: cargo build --release" >&2; exit 1; }
@@ -37,6 +37,14 @@ for theme in dark light; do
     [ "$theme" = dark ] && v=true || v=false
     echo -n "$v" > "$WORK/home/.config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"
     echo -n false > "$WORK/home/.config/cosmic/com.system76.CosmicTheme.Mode/v1/auto_switch"
+    if [ "${CORNERS:-}" = square ]; then
+        radii="radius_0: (0.0, 0.0, 0.0, 0.0)"
+        for size in xs s m l xl; do radii+=", radius_$size: (2.0, 2.0, 2.0, 2.0)"; done
+        for c in Dark Light; do
+            mkdir -p "$WORK/home/.config/cosmic/com.system76.CosmicTheme.$c/v1"
+            echo -n "($radii)" > "$WORK/home/.config/cosmic/com.system76.CosmicTheme.$c/v1/corner_radii"
+        done
+    fi
     for scene in $SCENES; do
         env -i PATH="$PATH" HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
             WAYLAND_DISPLAY="$SOCK" DBUS_SESSION_BUS_ADDRESS="$BUS" COSMIC_DISABLE_DIRECT_SCANOUT=1 LISTASTIC_NOW=2026-12-21T08:00 LANG=en_US.UTF-8 \

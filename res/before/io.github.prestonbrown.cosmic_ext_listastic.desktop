@@ -1,0 +1,10 @@
+# Listastic under its ID up to version 0.1.1, for what still names it: a pin in the dock.
+# No StartupWMClass: this entry offers itself nowhere. Goes away with version 0.1.4.
+[Desktop Entry]
+Type=Application
+Name=Listastic
+Exec=cosmic-ext-listastic
+Icon=dev.kuiperbelt.Listastic
+Terminal=false
+NoDisplay=true
+StartupNotify=true

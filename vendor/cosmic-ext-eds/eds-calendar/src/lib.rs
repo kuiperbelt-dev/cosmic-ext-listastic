@@ -58,13 +58,14 @@ mod steps;
 mod task_write;
 pub mod text;
 pub mod todo;
+mod trouble;
 mod watch;
 mod winzones;
 mod worker;
 pub mod write;
 
 pub use accounts::{
-    ACCOUNTS_INSTALL_COMMAND, online_accounts_installed, open_online_accounts, program_installed,
+    accounts_install_command, online_accounts_installed, open_online_accounts, program_installed,
 };
 pub use async_channel::Receiver;
 pub use check::{Check, Look, Missing, Unfinished};
@@ -76,6 +77,7 @@ pub use series::{Failed, Modified, Moved, Removed, Saved};
 pub use source::{Kind, RawSource, Source};
 pub use task_write::{TASK_CHANGED, TASK_GONE};
 pub use todo::{RawTodo, TaskRead};
+pub use trouble::{Trouble, trouble};
 pub use worker::{
     Config, EventsReply, Handle, Op, Reply, Request, Requester, read_all_tasks, start,
 };

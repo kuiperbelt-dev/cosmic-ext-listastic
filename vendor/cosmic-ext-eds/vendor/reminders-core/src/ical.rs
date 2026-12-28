@@ -82,6 +82,40 @@ fn unfold(text: &str) -> Vec<String> {
     lines
 }
 
+/// The stored text of one changed date of a repeating task, ready to be stored with the task again: under the `uid`
+/// and `parent` the task has now, and without the version a server gave the object it was part of.
+pub fn restored_date(stored: &str, uid: &str, parent: Option<&str>) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for line in unfold(stored) {
+        let head = line.split(':').next().unwrap_or_default();
+        let name = head.split(';').next().unwrap_or_default();
+        let line = match name {
+            "BEGIN" => {
+                depth += 1;
+                line
+            }
+            "END" => {
+                depth -= 1;
+                line
+            }
+            "X-EVOLUTION-CALDAV-ETAG" => continue,
+            // An alarm has a UID of its own.
+            "UID" if depth == 1 => format!("UID:{uid}"),
+            "RELATED-TO" if !head.contains("=CHILD") && !head.contains("=SIBLING") => {
+                match parent {
+                    Some(parent) => format!("{head}:{parent}"),
+                    None => continue,
+                }
+            }
+            _ => line,
+        };
+        out.push_str(&line);
+        out.push_str("\r\n");
+    }
+    out
+}
+
 fn parse_line(line: &str) -> Option<Prop> {
     let mut in_quotes = false;
     let mut name_end = None;
@@ -291,14 +325,14 @@ fn stamp(t: DateTime<Utc>) -> String {
 }
 
 /// A duration such as `-PT15M` or `-P1D` as minutes before: `Some(15)`. `None` when it is after the time.
-fn parse_trigger(s: &str) -> Option<u32> {
+fn parse_trigger(s: &str) -> Option<i32> {
     let s = s.trim();
     let (neg, s) = match s.strip_prefix('-') {
         Some(r) => (true, r),
         None => (false, s.strip_prefix('+').unwrap_or(s)),
     };
     let s = s.strip_prefix('P')?;
-    let mut minutes = 0u32;
+    let mut minutes = 0i32;
     let mut num = String::new();
     let mut in_time = false;
     for c in s.chars() {
@@ -306,14 +340,14 @@ fn parse_trigger(s: &str) -> Option<u32> {
             'T' => in_time = true,
             '0'..='9' => num.push(c),
             _ => {
-                let n: u32 = num.parse().ok()?;
+                let n: i32 = num.parse().ok()?;
                 num.clear();
                 minutes += match (c, in_time) {
                     ('W', false) => n * 7 * 1440,
                     ('D', false) => n * 1440,
                     ('H', true) => n * 60,
                     ('M', true) => n,
-                    ('S', true) if n.is_multiple_of(60) => n / 60,
+                    ('S', true) if n % 60 == 0 => n / 60,
                     _ => return None,
                 };
             }
@@ -322,23 +356,29 @@ fn parse_trigger(s: &str) -> Option<u32> {
     if !num.is_empty() {
         return None;
     }
-    (neg || minutes == 0).then_some(minutes)
+    // A trigger after the due time is one only within its day: the morning of a date with no time.
+    match neg {
+        true => Some(minutes),
+        false => (minutes < 1440).then_some(-minutes),
+    }
 }
 
-fn trigger_text(minutes: u32) -> String {
+fn trigger_text(minutes: i32) -> String {
+    let sign = if minutes > 0 { "-" } else { "" };
+    let minutes = minutes.unsigned_abs();
     if minutes == 0 {
         "PT0S".to_string()
     } else if minutes.is_multiple_of(1440) {
-        format!("-P{}D", minutes / 1440)
+        format!("{sign}P{}D", minutes / 1440)
     } else if minutes.is_multiple_of(60) {
-        format!("-PT{}H", minutes / 60)
+        format!("{sign}PT{}H", minutes / 60)
     } else {
-        format!("-PT{minutes}M")
+        format!("{sign}PT{minutes}M")
     }
 }
 
 /// The trigger of a relative display alarm, as minutes before.
-fn alarm_trigger(c: &Component) -> Option<u32> {
+fn alarm_trigger(c: &Component) -> Option<i32> {
     if c.name != "VALARM" {
         return None;
     }
@@ -358,7 +398,7 @@ fn alarm_trigger(c: &Component) -> Option<u32> {
 /// The relative display alarm this program manages, as minutes before the due time. An alarm counted from
 /// the start belongs to the file's own scheme and is left alone: only `RELATED=END` ones, or any when the
 /// task has no DTSTART, are taken.
-fn alarm_minutes(c: &Component, has_start: bool) -> Option<u32> {
+fn alarm_minutes(c: &Component, has_start: bool) -> Option<i32> {
     let minutes = alarm_trigger(c)?;
     let related = c.prop("TRIGGER")?.param("RELATED");
     let from_end = related.map_or(!has_start, |r| r.eq_ignore_ascii_case("END"));
@@ -660,7 +700,7 @@ pub fn shift_dtstart(props: &mut [Prop], days: i64) {
 
 /// The display alarm for `minutes` before the due time: the one the task was read with when it has not
 /// changed, that one with only its trigger moved when it has, else a new one.
-fn alarm_component(t: &Task, minutes: u32) -> Component {
+fn alarm_component(t: &Task, minutes: i32) -> Component {
     if let Some(old) = &t.alarm {
         let mut c = old.clone();
         if alarm_trigger(&c) != Some(minutes)
@@ -1199,7 +1239,9 @@ TRIGGER;RELATED=START:-PT15M\r\nEND:VALARM\r\n",
         assert_eq!(parse_trigger("-P1D"), Some(1440));
         assert_eq!(parse_trigger("-P1W"), Some(10080));
         assert_eq!(parse_trigger("PT0S"), Some(0));
-        assert_eq!(parse_trigger("PT15M"), None);
+        assert_eq!(parse_trigger("PT9H"), Some(-540));
+        assert_eq!(parse_trigger("P2D"), None);
+        assert_eq!(trigger_text(-540), "PT9H");
         assert_eq!(parse_trigger("junk"), None);
         assert_eq!(trigger_text(90), "-PT90M");
         assert_eq!(trigger_text(120), "-PT2H");
@@ -1222,5 +1264,24 @@ TRIGGER;RELATED=START:-PT15M\r\nEND:VALARM\r\n",
                 .title,
             "x"
         );
+    }
+}
+
+#[cfg(test)]
+mod restored_date_tests {
+    use super::restored_date;
+
+    #[test]
+    fn a_changed_date_goes_back_under_the_uid_and_parent_its_task_has_now() {
+        let stored = "BEGIN:VTODO\r\nUID:water-as-it-was-se\r\n nt\r\nRECURRENCE-ID;VALUE=DATE:20270315\r\n\
+X-EVOLUTION-CALDAV-ETAG:\"7\"\r\nRELATED-TO;RELTYPE=PARENT:trip\r\nBEGIN:VALARM\r\nUID:bell\r\n\
+END:VALARM\r\nEND:VTODO\r\n";
+        assert_eq!(
+            restored_date(stored, "g-12", Some("g-7")),
+            "BEGIN:VTODO\r\nUID:g-12\r\nRECURRENCE-ID;VALUE=DATE:20270315\r\n\
+RELATED-TO;RELTYPE=PARENT:g-7\r\nBEGIN:VALARM\r\nUID:bell\r\nEND:VALARM\r\nEND:VTODO\r\n"
+        );
+        let alone = restored_date(stored, "g-12", None);
+        assert!(!alone.contains("RELATED-TO"), "{alone}");
     }
 }

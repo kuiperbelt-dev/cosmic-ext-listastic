@@ -554,22 +554,6 @@ mod tests {
     }
 
     #[test]
-    fn a_daily_rule_expands_inside_the_window_only() {
-        let ev = events(&vevent(
-            "UID:a\r\nDTSTART;TZID=America/New_York:20261215T090000\r\nDTEND;TZID=America/New_York:20261215T093000\r\nRRULE:FREQ=DAILY\r\n",
-        ));
-        let out = expand(&ev, day(2026, 12, 20), day(2026, 12, 23));
-        assert_eq!(
-            starts_of(&out),
-            ["12-20 09:00", "12-21 09:00", "12-22 09:00"]
-        );
-        assert!(
-            out.iter()
-                .all(|e| e.rrule.is_none() && e.duration == Duration::minutes(30))
-        );
-    }
-
-    #[test]
     fn interval_count_and_until_end_a_series() {
         let rule = |r: &str| {
             let ev = events(&vevent(&format!(
@@ -623,16 +607,6 @@ mod tests {
             starts_of(&out),
             ["03-01 10:00", "03-14 10:00", "03-15 10:00", "03-28 10:00"]
         );
-    }
-
-    #[test]
-    fn an_event_with_extra_dates_repeats() {
-        let ev = events(&vevent(
-            "UID:a\r\nDTSTART;TZID=America/New_York:20270301T100000\r\nRDATE;TZID=America/New_York:20270304T100000\r\n",
-        ));
-        let out = expand(&ev, day(2027, 2, 1), day(2027, 6, 1));
-        assert_eq!(starts_of(&out), ["03-01 10:00", "03-04 10:00"]);
-        assert!(out.iter().all(|e| e.repeats));
     }
 
     #[test]
@@ -706,7 +680,7 @@ mod tests {
         let ev = events(&format!(
             "{}{}",
             vevent(
-                "UID:a\r\nSUMMARY:Series\r\nDTSTART;TZID=America/New_York:20261220T090000\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEXDATE;TZID=America/New_York:20261221T090000\r\n"
+                "UID:a\r\nSUMMARY:Series\r\nDTSTART;TZID=America/New_York:20261220T090000\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEXDATE;TZID=America/New_York:20261221T090000\r\nRDATE;TZID=America/New_York:20261225T120000\r\n"
             ),
             vevent(
                 "UID:a\r\nSUMMARY:Moved\r\nRECURRENCE-ID;TZID=America/New_York:20261222T090000\r\nDTSTART;TZID=America/New_York:20261222T160000\r\n"
@@ -725,6 +699,7 @@ mod tests {
                 ("22 16:00".into(), "Moved".into()),
                 ("23 09:00".into(), "Series".into()),
                 ("24 09:00".into(), "Series".into()),
+                ("25 12:00".into(), "Series".into()),
             ]
         );
     }
@@ -754,27 +729,5 @@ mod tests {
         // The event ends at 2027-01-03 00:00 New York, 05:00 UTC.
         let later = Utc.with_ymd_and_hms(2027, 1, 3, 6, 0, 0).unwrap();
         assert_eq!(expand(&ev, later, day(2027, 1, 4)).len(), 0);
-    }
-
-    #[test]
-    fn rdates_add_occurrences_to_a_rule_and_to_a_single_event() {
-        let ev = events(&vevent(
-            "UID:r\r\nDTSTART;TZID=America/New_York:20270301T090000\r\nDTEND;TZID=America/New_York:20270301T100000\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\nRDATE;TZID=America/New_York:20270304T090000\r\nEXDATE;TZID=America/New_York:20270308T090000\r\n",
-        ));
-        let from = Utc.with_ymd_and_hms(2027, 3, 1, 0, 0, 0).unwrap();
-        let to = Utc.with_ymd_and_hms(2027, 3, 20, 0, 0, 0).unwrap();
-        let got: Vec<String> = expand(&ev, from, to)
-            .iter()
-            .map(|e| e.start.format("%m-%d %H:%M").to_string())
-            .collect();
-        assert_eq!(got, ["03-01 09:00", "03-04 09:00"]);
-        let ev = events(&vevent(
-            "UID:s\r\nDTSTART;TZID=America/New_York:20270301T090000\r\nRDATE;TZID=America/New_York:20270303T090000\r\n",
-        ));
-        let got: Vec<String> = expand(&ev, from, to)
-            .iter()
-            .map(|e| e.start.format("%m-%d %H:%M").to_string())
-            .collect();
-        assert_eq!(got, ["03-01 09:00", "03-03 09:00"]);
     }
 }

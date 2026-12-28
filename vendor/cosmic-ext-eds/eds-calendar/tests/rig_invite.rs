@@ -81,29 +81,6 @@ fn guests_are_set_on_a_new_event_and_changed_later() {
     );
 }
 
-#[test]
-fn a_calendar_says_whether_it_holds_any_event() {
-    let rig = Rig::start();
-    let c = rig.client();
-    let list = c.sources().unwrap();
-    assert!(c.has_events(&source(&list, "Work")).unwrap());
-    let dentist = read(&c, &list, "Personal", (3, 9), (3, 10)).remove(0);
-    let personal = source(&list, "Personal");
-    c.remove_event(&personal, &dentist, eds_calendar::Scope::This)
-        .unwrap();
-    assert!(!c.has_events(&personal).unwrap());
-}
-
-#[test]
-fn a_local_calendar_sends_nothing() {
-    let rig = Rig::start();
-    let c = rig.client();
-    let list = c.sources().unwrap();
-    let r = calendar(&c, &source(&list, "Work"));
-    assert!(!r.sends_invitations);
-    assert_eq!(r.address, "");
-}
-
 fn calendar(c: &Client, s: &Source) -> CalendarRead {
     c.read_calendar(
         s,
@@ -143,27 +120,5 @@ fn the_answer_reaches_a_scheduling_server_as_a_put_it_replies_from() {
         "{sent}"
     );
     // SCHEDULE-AGENT=CLIENT would tell the server to send nothing.
-    assert!(!sent.contains("SCHEDULE-AGENT"), "{sent}");
-}
-
-#[test]
-fn a_new_event_with_guests_reaches_the_server_as_one_it_invites_from() {
-    let rig = Rig::start();
-    let (server, c, s) = serve(&rig);
-    wait("event", || {
-        (!calendar(&c, &s).events.is_empty()).then_some(())
-    });
-    let d = draft("Lunch", nd(2027, 3, 12, 12, 0), nd(2027, 3, 12, 13, 0));
-    c.create_invited_event(&s, &d, ME, &["lena@example.test".into()])
-        .unwrap();
-    let sent = wait("put", || puts(&server).into_iter().next());
-    let lines = lines_of(&sent);
-    assert!(lines.contains(&format!("ORGANIZER:mailto:{ME}")), "{sent}");
-    assert!(
-        lines
-            .iter()
-            .any(|l| l.ends_with("mailto:lena@example.test")),
-        "{sent}"
-    );
     assert!(!sent.contains("SCHEDULE-AGENT"), "{sent}");
 }

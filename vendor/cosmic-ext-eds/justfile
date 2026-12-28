@@ -1,5 +1,7 @@
 name := 'cosmic-ext-alerts'
-export APPID := 'io.github.prestonbrown.cosmic_ext_alerts'
+export APPID := 'dev.kuiperbelt.Alerts'
+# The ID of the releases before, which their apps still ask the bus to start.
+old-appid := 'io.github.prestonbrown.cosmic_ext_alerts'
 
 rootdir := ''
 prefix := '/usr'
@@ -13,6 +15,7 @@ res := name / 'res'
 bin-dst := base-dir / 'bin' / name
 unit-dst := base-dir / 'lib' / 'systemd' / 'user' / (name + '.service')
 dbus-dst := base-dir / 'share' / 'dbus-1' / 'services' / (APPID + '.service')
+old-dbus-dst := base-dir / 'share' / 'dbus-1' / 'services' / (old-appid + '.service')
 man-dst := base-dir / 'share' / 'man' / 'man1' / (name + '.1')
 autostart-dst := etc-dir / 'xdg' / 'autostart' / (APPID + '.desktop')
 
@@ -40,11 +43,12 @@ install:
     install -Dm0755 {{cargo-target-dir / 'release' / name}} {{bin-dst}}
     install -Dm0644 {{res / (name + '.service')}} {{unit-dst}}
     install -Dm0644 {{res / (APPID + '.service')}} {{dbus-dst}}
+    install -Dm0644 {{res / (old-appid + '.service')}} {{old-dbus-dst}}
     install -Dm0644 {{res / (APPID + '.desktop')}} {{autostart-dst}}
     install -Dm0644 {{res / (name + '.1')}} {{man-dst}}
 
 uninstall:
-    rm -f {{bin-dst}} {{unit-dst}} {{dbus-dst}} {{man-dst}} {{autostart-dst}}
+    rm -f {{bin-dst}} {{unit-dst}} {{dbus-dst}} {{old-dbus-dst}} {{man-dst}} {{autostart-dst}}
 
 vendor:
     #!/usr/bin/env bash

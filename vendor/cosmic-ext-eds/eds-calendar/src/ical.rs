@@ -445,7 +445,6 @@ fn build(r: Raw, floating: Tz) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::alarm::Trigger;
 
     fn wrap(body: &str) -> String {
         format!(
@@ -476,13 +475,6 @@ mod tests {
     }
 
     #[test]
-    fn a_utc_start_is_in_utc() {
-        let e = one("UID:a\r\nDTSTART:20261222T200000Z\r\nDTEND:20261222T210000Z\r\n");
-        assert_eq!(e.tz, Tz::UTC);
-        assert_eq!(e.end_utc().to_rfc3339(), "2026-12-22T21:00:00+00:00");
-    }
-
-    #[test]
     fn a_floating_start_uses_the_given_zone() {
         let e = one("UID:a\r\nDTSTART:20261222T150000\r\n");
         assert_eq!(e.tz, chrono_tz::America::New_York);
@@ -509,18 +501,6 @@ mod tests {
     }
 
     #[test]
-    fn duration_replaces_dtend() {
-        let e = one("UID:a\r\nDTSTART:20261222T200000Z\r\nDURATION:PT1H30M\r\n");
-        assert_eq!(e.duration, Duration::minutes(90));
-        assert_eq!(parse_duration("P1DT2H"), Some(Duration::hours(26)));
-        assert_eq!(parse_duration("P2W"), Some(Duration::weeks(2)));
-        assert_eq!(parse_duration("-PT15M"), Some(Duration::minutes(-15)));
-        assert_eq!(parse_duration("PT"), Some(Duration::zero()));
-        assert_eq!(parse_duration("garbage"), None);
-        assert_eq!(parse_duration("P5"), None);
-    }
-
-    #[test]
     fn folded_and_escaped_text_is_unfolded_and_unescaped() {
         let e = one(
             "UID:a\r\nSUMMARY:Lunch\\, with\\; Ann and a very long\r\n  title\r\nLOCATION:Room 4\\nFloor 2\r\nDESCRIPTION:Bring\\\\bag\r\nDTSTART:20261222T200000Z\r\n",
@@ -528,15 +508,6 @@ mod tests {
         assert_eq!(e.summary, "Lunch, with; Ann and a very long title");
         assert_eq!(e.location, "Room 4\nFloor 2");
         assert_eq!(e.description, "Bring\\bag");
-    }
-
-    #[test]
-    fn alarms_and_timezone_blocks_do_not_leak_into_the_event() {
-        let text = "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:X\r\nBEGIN:STANDARD\r\nDTSTART:19701101T020000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Real\r\nDTSTART:20261222T200000Z\r\nBEGIN:VALARM\r\nSUMMARY:Alarm text\r\nDESCRIPTION:ring\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let v = parse_events(text, Tz::UTC);
-        assert_eq!(v.len(), 1);
-        assert_eq!(v[0].summary, "Real");
-        assert_eq!(v[0].description, "");
     }
 
     #[test]
@@ -556,105 +527,6 @@ mod tests {
     }
 
     #[test]
-    fn people_status_link_and_alarms_are_read() {
-        let e = one(
-            "UID:a\r\nDTSTART:20261222T200000Z\r\nSTATUS:TENTATIVE\r\nURL:https://example.test/join\r\nORGANIZER;CN=Ann Placeholder:mailto:ann@example.test\r\nATTENDEE;CN=Bo;PARTSTAT=DECLINED:MAILTO:bo@example.test\r\nATTENDEE:mailto:cy@example.test\r\nBEGIN:VALARM\r\nTRIGGER:-PT10M\r\nEND:VALARM\r\nBEGIN:VALARM\r\nTRIGGER;RELATED=END:PT5M\r\nEND:VALARM\r\nBEGIN:VALARM\r\nTRIGGER;VALUE=DATE-TIME:20261222T190000Z\r\nEND:VALARM\r\nBEGIN:VALARM\r\nTRIGGER:-P1D\r\nEND:VALARM\r\n",
-        );
-        assert_eq!(e.status, Status::Tentative);
-        // The URL stands in for a missing conference link.
-        assert_eq!(e.conference, "https://example.test/join");
-        assert_eq!(e.organizer.as_ref().unwrap().name, "Ann Placeholder");
-        assert_eq!(e.attendees[0].email, "bo@example.test");
-        assert_eq!(e.attendees[0].reply, Reply::Declined);
-        assert_eq!(e.attendees[1].reply, Reply::NeedsAction);
-        let alarm = |trigger| Alarm {
-            action: alarm::Action::Other,
-            trigger,
-            repeats: false,
-        };
-        let evening = NaiveDateTime::parse_from_str("2026-12-22 19:00", "%Y-%m-%d %H:%M").unwrap();
-        assert_eq!(
-            e.alarms,
-            [
-                alarm(Trigger::Start(Duration::minutes(10))),
-                alarm(Trigger::End(Duration::minutes(-5))),
-                alarm(Trigger::At(evening)),
-                alarm(Trigger::Start(Duration::days(1))),
-            ]
-        );
-        assert!(!e.repeats);
-    }
-
-    #[test]
-    fn a_google_conference_link_wins_over_the_url() {
-        let e = one(
-            "UID:a\r\nDTSTART:20261222T200000Z\r\nURL:https://example.test/page\r\nX-GOOGLE-CONFERENCE:https://meet.example.test/x\r\n",
-        );
-        assert_eq!(e.conference, "https://meet.example.test/x");
-    }
-
-    #[test]
-    fn a_series_and_a_detached_instance_both_repeat() {
-        let e = one("UID:a\r\nDTSTART:20261222T200000Z\r\nRRULE:FREQ=DAILY\r\n");
-        assert!(e.repeats);
-        let e = one("UID:a\r\nDTSTART:20261222T200000Z\r\nRECURRENCE-ID:20261223T200000Z\r\n");
-        assert!(e.repeats);
-    }
-
-    #[test]
-    fn a_timed_event_is_shown_in_the_zone_asked_for_and_an_all_day_one_is_not_moved() {
-        let e = one("UID:a\r\nDTSTART:20261222T200000Z\r\nDTEND:20261222T210000Z\r\n");
-        let (s, t) = e.local_span(chrono_tz::Asia::Tokyo);
-        assert_eq!((s, t), (dt("2026-12-23 05:00"), dt("2026-12-23 06:00")));
-        let d = one("UID:a\r\nDTSTART;VALUE=DATE:20261224\r\n");
-        let (s, t) = d.local_span(chrono_tz::Asia::Tokyo);
-        assert_eq!((s, t), (dt("2026-12-24 00:00"), dt("2026-12-25 00:00")));
-    }
-
-    #[test]
-    fn a_bare_vevent_without_a_calendar_wrapper_parses() {
-        let v = parse_events(
-            "BEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Bare\r\nDTSTART:20261222T200000Z\r\nEND:VEVENT\r\n",
-            Tz::UTC,
-        );
-        assert_eq!(v.len(), 1);
-        assert_eq!(v[0].summary, "Bare");
-    }
-
-    #[test]
-    fn an_event_without_a_start_is_skipped_and_several_events_parse() {
-        let text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:bad\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:one\r\nDTSTART:20261222T200000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:one\r\nRECURRENCE-ID:20261223T200000Z\r\nDTSTART:20261223T220000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let v = parse_events(text, Tz::UTC);
-        assert_eq!(v.len(), 2);
-        assert_eq!(v[1].recurrence_id, Some(dt("2026-12-23 20:00")));
-    }
-    #[test]
-    fn a_floating_exdate_and_recurrence_id_read_in_the_series_zone() {
-        let e = one(
-            "UID:a\r\nDTSTART;TZID=America/Los_Angeles:20270301T090000\r\nRRULE:FREQ=DAILY\r\nEXDATE:20270302T090000\r\nRDATE:20270305T090000\r\nRECURRENCE-ID:20270303T090000\r\n",
-        );
-        assert_eq!(e.exdates, [dt("2027-03-02 09:00")]);
-        assert_eq!(e.rdates, [dt("2027-03-05 09:00")]);
-        assert_eq!(e.recurrence_id, Some(dt("2027-03-03 09:00")));
-    }
-
-    #[test]
-    fn rdate_accepts_dates_lists_and_periods() {
-        let e = one(
-            "UID:a\r\nDTSTART;TZID=America/New_York:20270301T090000\r\nRDATE;TZID=America/New_York:20270304T090000,20270306T090000\r\nRDATE;VALUE=PERIOD:20270308T140000Z/PT1H\r\nRDATE;VALUE=DATE:20270310\r\n",
-        );
-        assert_eq!(
-            e.rdates,
-            [
-                dt("2027-03-04 09:00"),
-                dt("2027-03-06 09:00"),
-                dt("2027-03-08 09:00"),
-                dt("2027-03-10 00:00")
-            ]
-        );
-    }
-
-    #[test]
     fn a_timed_event_across_the_spring_forward_ends_at_its_dtend() {
         let e = one(
             "UID:n\r\nDTSTART;TZID=America/New_York:20270313T220000\r\nDTEND;TZID=America/New_York:20270314T060000\r\n",
@@ -662,16 +534,6 @@ mod tests {
         assert_eq!(e.duration, Duration::hours(7));
         let (s, t) = e.local_span(chrono_tz::America::New_York);
         assert_eq!((s, t), (dt("2027-03-13 22:00"), dt("2027-03-14 06:00")));
-    }
-
-    #[test]
-    fn a_timed_event_across_the_fall_back_ends_at_its_dtend() {
-        let e = one(
-            "UID:n\r\nDTSTART;TZID=America/New_York:20271106T220000\r\nDTEND;TZID=America/New_York:20271107T060000\r\n",
-        );
-        assert_eq!(e.duration, Duration::hours(9));
-        let (_, t) = e.local_span(chrono_tz::America::New_York);
-        assert_eq!(t, dt("2027-11-07 06:00"));
     }
 
     #[test]

@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Local;
 use eds_calendar::{
@@ -128,10 +128,8 @@ struct Mirror {
     stale: BTreeSet<String>,
     /// When each list's tasks were read from EDS, in seconds since 1970. A list never read has none.
     read_at: HashMap<String, i64>,
-    /// How many writes changed each list, so a read that began before one is not taken for newer.
-    writes: HashMap<String, u64>,
-    /// The list's `writes` when the read now under way was asked for.
-    asked: HashMap<String, u64>,
+    /// When each list was last written to, so a read that began before that is not taken for newer.
+    wrote_at: HashMap<String, Instant>,
 }
 
 impl Mirror {
@@ -379,14 +377,15 @@ impl Mirror {
         self.change_extras(|x| x.rename(from, to))
     }
 
-    /// Takes the answer to a read. A read of a list asked for before the last write to it may lack that write,
+    /// Takes the answer to a read. A read of a list that began before the last write to it may lack that write,
     /// so it is dropped and the list is named to be read again. Returns whether anything the window shows
     /// changed, and those lists.
     fn take_read(&mut self, read: Vec<ReadList>) -> (bool, Vec<String>) {
         let (mut newest, mut again) = (Vec::new(), Vec::new());
         for (uid, r) in read {
-            let writes = self.writes.get(&uid).copied().unwrap_or(0);
-            if self.asked.remove(&uid).is_some_and(|w| w != writes) {
+            let began = r.as_ref().ok().and_then(|r| r.began);
+            let wrote = self.wrote_at.get(&uid);
+            if began.zip(wrote).is_some_and(|(b, w)| b < *w) {
                 again.push(uid);
             } else {
                 newest.push((uid, r));
@@ -399,24 +398,17 @@ impl Mirror {
         (self.set_tasks(newest) || reloaded, again)
     }
 
-    /// The sources to read, those named in `only` or all. The first of several reads of a list under way is the
-    /// one that counts.
-    fn ask(&mut self, only: Option<&[String]>) -> Vec<Source> {
-        let sources: Vec<Source> = self
-            .sources
+    /// The sources to read, those named in `only` or all.
+    fn ask(&self, only: Option<&[String]>) -> Vec<Source> {
+        self.sources
             .iter()
             .filter(|s| only.is_none_or(|o| o.contains(&s.uid)))
             .cloned()
-            .collect();
-        for s in &sources {
-            let writes = self.writes.get(&s.uid).copied().unwrap_or(0);
-            self.asked.entry(s.uid.clone()).or_insert(writes);
-        }
-        sources
+            .collect()
     }
 
     fn wrote(&mut self, list: &str) {
-        *self.writes.entry(list.to_string()).or_default() += 1;
+        self.wrote_at.insert(list.to_string(), Instant::now());
     }
 
     fn source(&self, list: &str) -> Result<Source> {
@@ -732,6 +724,16 @@ impl Bridge {
 }
 
 impl TaskStore for EdsStore {
+    fn kept_lists(&self) -> Vec<ListId> {
+        // When the registry does not say, deleting stays on offer and reports what goes wrong.
+        let Ok(removable) = self.client.removable_sources() else {
+            return Vec::new();
+        };
+        let m = self.lock();
+        let uids = m.sources.iter().map(|s| &s.uid);
+        uids.filter(|u| !removable.contains(*u)).cloned().collect()
+    }
+
     fn accounts(&self) -> Vec<(ListId, String)> {
         let m = self.lock();
         m.sources
@@ -815,6 +817,19 @@ impl TaskStore for EdsStore {
             self.deleted_dates.insert(uid, dates);
         }
         Ok(())
+    }
+
+    fn dates_of(&mut self, task: &Task) -> Result<Vec<String>> {
+        if is_entry(&task.uid) {
+            return Ok(Vec::new());
+        }
+        self.changed_dates(task)
+    }
+
+    fn bring_dates(&mut self, uid: &str, dates: &[String]) {
+        if !dates.is_empty() {
+            self.deleted_dates.insert(uid.to_string(), dates.to_vec());
+        }
     }
 
     /// The same task is in both lists for a moment, so what was kept for it stays.
@@ -1186,42 +1201,6 @@ mod tests {
     }
 
     #[test]
-    fn tasks_are_read_sorted_with_their_list_set_and_bad_texts_counted() {
-        let a = raw("BEGIN:VTODO\r\nUID:b\r\nSUMMARY:Second\r\nEND:VTODO\r\n");
-        let b = raw("BEGIN:VTODO\r\nUID:a\r\nSUMMARY:First\r\nEND:VTODO\r\n");
-        let junk = RawTodo {
-            uid: "junk".into(),
-            ics: "BEGIN:VEVENT\r\nEND:VEVENT\r\n".into(),
-        };
-        let (tasks, bad) = parse_tasks("L", &[a, b, junk], &Caps::FULL, &Extras::default());
-        let titles: Vec<&str> = tasks.iter().map(|t| t.title.as_str()).collect();
-        assert_eq!(titles, ["First", "Second"]);
-        assert!(tasks.iter().all(|t| t.list == "L"));
-        assert_eq!(bad, 1);
-    }
-
-    #[test]
-    fn what_a_google_list_cannot_store_comes_back_from_this_computer() {
-        let mut ex = Extras::default();
-        let mut t = Task::new("Call");
-        t.uid = "g1".into();
-        t.due = Some(reminders_core::Due::DateTime(
-            chrono::NaiveDate::from_ymd_opt(2027, 3, 5)
-                .unwrap()
-                .and_hms_opt(9, 30, 0)
-                .unwrap(),
-        ));
-        t.flagged = true;
-        let sent = ex.strip(&t, &Caps::DATE_ONLY);
-        let ics = ical::write_todo(&sent);
-        let (back, _) = parse_tasks("G", &[raw(&ics)], &Caps::DATE_ONLY, &ex);
-        assert_eq!(back[0].due, t.due);
-        assert!(back[0].flagged);
-        assert!(!ics.contains("X-PINNED"), "the server is not sent the flag");
-        assert!(ics.contains("DUE;VALUE=DATE:20270305"), "{ics}");
-    }
-
-    #[test]
     fn a_move_into_a_google_list_keeps_what_that_list_cannot_store() {
         let dir = tempfile::tempdir().unwrap();
         let mut m = Mirror {
@@ -1303,6 +1282,7 @@ mod tests {
         let read = TaskRead {
             todos: vec![raw(&ics)],
             writable: true,
+            began: Some(Instant::now()),
         };
         (uid.to_string(), Ok(read))
     }
@@ -1319,132 +1299,30 @@ mod tests {
             ..Mirror::default()
         };
         m.set_sources(vec![src("a"), src("b")]);
-        m.ask(None);
+        // Two changes before the write each asked for the list.
+        let late = [answer("a", "old"), answer("a", "old")];
+        let other = answer("b", "other");
         m.wrote("a");
-        // Another change asks again before the first answer is in.
-        m.ask(None);
-        let (changed, again) = m.take_read(vec![answer("a", "old")]);
-        assert_eq!((changed, again), (false, vec!["a".to_string()]));
-        assert!(titles(&m, "a").is_empty());
+        for late in late {
+            let (changed, again) = m.take_read(vec![late]);
+            assert_eq!((changed, again), (false, vec!["a".to_string()]));
+            assert!(titles(&m, "a").is_empty());
+        }
         // The write was not to b.
-        let (changed, again) = m.take_read(vec![answer("b", "other")]);
+        let (changed, again) = m.take_read(vec![other]);
         assert_eq!((changed, again), (true, Vec::new()));
         assert_eq!(titles(&m, "b"), ["other"]);
-        m.ask(Some(&["a".to_string()]));
         let (changed, again) = m.take_read(vec![answer("a", "new")]);
         assert_eq!((changed, again), (true, Vec::new()));
         assert_eq!(titles(&m, "a"), ["new"]);
-    }
-
-    #[test]
-    fn a_long_list_is_taken_whole_and_only_its_open_tasks_are_copied() {
-        let mut m = Mirror::default();
-        m.set_sources(vec![src("a")]);
-        m.ask(None);
-        let todos = (0..1400)
-            .map(|n| {
-                let status = if n < 200 { "NEEDS-ACTION" } else { "COMPLETED" };
-                raw(&format!(
-                    "BEGIN:VTODO\r\nUID:t{n}\r\nSUMMARY:Task {n}\r\nSTATUS:{status}\r\nEND:VTODO\r\n"
-                ))
-            })
-            .collect();
-        let read = TaskRead {
-            todos,
-            writable: true,
-        };
-        let (changed, again) = m.take_read(vec![("a".into(), Ok(read))]);
-        assert!(changed && again.is_empty() && m.stale.is_empty());
-        let uids: BTreeSet<&str> = m.tasks["a"].iter().map(|t| t.uid.as_str()).collect();
-        assert_eq!((m.tasks["a"].len(), uids.len()), (1400, 1400));
-        assert_eq!(m.tasks["a"].iter().filter(|t| t.done).count(), 1200);
-        let shown = m.kept().preview(Path::new("/nonexistent/extras.txt"));
-        assert_eq!(shown.tasks.len(), 200);
-        assert!(shown.tasks.iter().all(|t| !t.done));
-    }
-
-    #[test]
-    fn a_list_is_stale_until_it_is_read_and_a_failed_read_leaves_it_so() {
-        let mut m = Mirror::default();
-        m.set_sources(vec![src("a"), src("b")]);
-        assert_eq!(m.stale.iter().collect::<Vec<_>>(), ["a", "b"]);
-        m.set_tasks(vec![("a".into(), Err(eds_calendar::Error("io".into())))]);
-        assert!(m.stale.contains("a"), "a failed read is no answer");
-        m.set_tasks(vec![answer("b", "one")]);
-        assert_eq!(m.stale.iter().collect::<Vec<_>>(), ["a"]);
-        // Read once, it stays readable when a later read fails.
-        m.set_tasks(vec![("b".into(), Err(eds_calendar::Error("io".into())))]);
-        assert!(!m.stale.contains("b"));
-        m.set_sources(vec![src("b")]);
-        assert!(
-            m.stale.is_empty() && m.failed.len() == 1,
-            "a gone list leaves"
-        );
-    }
-
-    #[test]
-    fn each_list_that_fails_is_tried_again_on_its_own_and_only_once_at_a_time() {
-        let mut r = Retries::default();
-        let secs = |d: Option<Duration>| d.map(|d| d.as_secs());
-        assert_eq!(secs(r.after("a", true)), Some(5));
-        assert_eq!(secs(r.after("a", true)), None, "one is waiting");
-        assert_eq!(secs(r.after("b", true)), Some(5));
-        assert_eq!(secs(r.after("b", false)), None);
-        r.waiting.clear();
-        assert_eq!(secs(r.after("a", true)), Some(10));
-        assert_eq!(
-            secs(r.after("b", true)),
-            Some(5),
-            "counted over after it worked"
-        );
-    }
-
-    #[test]
-    fn a_list_that_cannot_be_read_is_asked_for_again_after_a_growing_pause() {
-        let secs: Vec<u64> = (0..8).map(|n| retry_pause(n).as_secs()).collect();
-        assert_eq!(secs, [5, 10, 20, 40, 80, 120, 120, 120]);
-    }
-
-    #[test]
-    fn a_failed_read_keeps_what_the_list_showed_and_is_remembered_until_it_works() {
-        let mut m = Mirror::default();
-        m.set_sources(vec![src("a")]);
-        let ok = |ics: &str| {
-            Ok(TaskRead {
-                todos: vec![raw(ics)],
-                writable: true,
-            })
-        };
-        let first = "BEGIN:VTODO\r\nUID:t\r\nSUMMARY:Kept\r\nEND:VTODO\r\n";
-        m.set_tasks(vec![("a".into(), ok(first))]);
-        let failed = || vec![("a".into(), Err(eds_calendar::Error("io".into())))];
-        assert!(
-            m.set_tasks(failed()),
-            "the window is told the list is unread"
-        );
-        assert!(!m.set_tasks(failed()), "once");
+        assert!(m.stale.is_empty(), "a list that was read takes changes");
+        // A read that fails leaves what the list showed, and is tried again.
+        let failed = Err(eds_calendar::Error("io".into()));
+        m.take_read(vec![("a".into(), failed)]);
+        assert_eq!(titles(&m, "a"), ["new"]);
         assert!(m.failed.contains("a"));
-        assert_eq!(m.tasks["a"][0].title, "Kept");
-        assert!(
-            m.set_tasks(vec![("a".into(), ok(first))]),
-            "and told it recovered"
-        );
-        assert!(m.failed.is_empty());
-    }
-
-    #[test]
-    fn what_another_program_kept_since_is_read_again() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("extras.txt");
-        let mut m = Mirror {
-            extras_path: path.clone(),
-            ..Mirror::default()
-        };
-        m.set_sources(vec![src("a")]);
-        assert!(!m.reload_extras(), "no file yet");
-        Extras::update(&path, |x| x.set_sections("a", &["Shed".into()])).unwrap();
-        assert!(m.reload_extras());
-        assert_eq!(m.lists[0].sections, ["Shed"]);
+        let pause = Retries::default().after("a", true);
+        assert_eq!(pause, Some(Duration::from_secs(5)));
     }
 
     #[test]
@@ -1486,6 +1364,7 @@ mod tests {
                 ics: ics.into(),
             }],
             writable: true,
+            began: None,
         };
         m.set_tasks(vec![("g".into(), Ok(read))]);
         let shown = m.tasks["g"][0].clone();

@@ -1,3 +1,10 @@
+cosmic-ext-listastic (0.1.2) unstable; urgency=medium
+
+  * New sidebar, drawer beside the reminders, one search box, empty pages.
+  * About has a link to send feedback.
+
+ -- Preston Brown <7024735+prestonbrown@users.noreply.github.com>  Mon, 28 Dec 2026 10:00:00 -0500
+
 cosmic-ext-listastic (0.1.1) unstable; urgency=medium
 
   * Undo after a delete, and moving a repeating reminder, keep the dates that

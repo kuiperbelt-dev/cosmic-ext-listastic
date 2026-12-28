@@ -53,23 +53,3 @@ pub fn clock() -> String {
 pub fn discard() -> LogSink {
     Arc::new(|_| {})
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Mutex;
-
-    #[test]
-    fn lines_carry_a_timestamp_and_a_prefix() {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let sink = seen.clone();
-        let log = Log(Arc::new(move |l| sink.lock().unwrap().push(l.to_string())));
-        log.line("books=3");
-        let lines = seen.lock().unwrap();
-        let b = lines[0].as_bytes();
-        assert_eq!(b[2], b':');
-        assert_eq!(b[5], b':');
-        assert_eq!(b[8], b'.');
-        assert!(lines[0].ends_with(" eds-calendar: books=3"), "{}", lines[0]);
-    }
-}

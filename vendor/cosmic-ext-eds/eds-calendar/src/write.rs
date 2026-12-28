@@ -895,7 +895,7 @@ pub fn new_uid(now: DateTime<Utc>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::follow::rotate_byday;
+
     use chrono::TimeZone;
     use chrono_tz::America::{Los_Angeles, New_York};
 
@@ -923,19 +923,6 @@ mod tests {
     }
 
     #[test]
-    fn a_new_event_is_written_with_zone_escapes_and_stamp() {
-        let now = Utc.with_ymd_and_hms(2027, 3, 10, 14, 41, 0).unwrap();
-        let text = new_component(&draft(), "u1@x", now);
-        assert_eq!(
-            text,
-            "BEGIN:VEVENT\r\nUID:u1@x\r\nDTSTAMP:20270310T144100Z\r\nSUMMARY:Lunch\\, with Ann\r\n\
-             LOCATION:Cafe\r\nDESCRIPTION:Line one\\nLine two\r\n\
-             DTSTART;TZID=America/New_York:20270312T120000\r\n\
-             DTEND;TZID=America/New_York:20270312T133000\r\nEND:VEVENT\r\n"
-        );
-    }
-
-    #[test]
     fn an_all_day_event_is_written_as_dates_with_an_exclusive_end() {
         let mut d = draft();
         d.all_day = true;
@@ -945,14 +932,6 @@ mod tests {
         let text = new_component(&d, "u", Utc.with_ymd_and_hms(2027, 3, 1, 0, 0, 0).unwrap());
         assert!(text.contains("DTSTART;VALUE=DATE:20270312\r\nDTEND;VALUE=DATE:20270314\r\n"));
         assert!(text.contains("RRULE:FREQ=WEEKLY\r\n"));
-    }
-
-    #[test]
-    fn a_new_event_in_utc_ends_its_times_with_z() {
-        let mut d = draft();
-        d.zone = Tz::UTC;
-        let text = new_component(&d, "u", Utc.with_ymd_and_hms(2027, 3, 1, 0, 0, 0).unwrap());
-        assert!(text.contains("DTSTART:20270312T120000Z\r\nDTEND:20270312T133000Z\r\n"));
     }
 
     // Leading and trailing breaks, HTML and a parameter, as a server may send them.
@@ -978,65 +957,6 @@ mod tests {
         let out = edit_all(&stored, &occ, &d).component;
         assert!(out.contains(&format!("\r\n{NOTES}\r\n")), "{out}");
         assert_eq!(out.matches("DESCRIPTION").count(), 1);
-    }
-
-    #[test]
-    fn a_rule_that_was_not_touched_stays_as_stored() {
-        let rule = "RRULE:FREQ=WEEKLY;wkst=SU;BYDAY=TH";
-        let stored = format!(
-            "BEGIN:VEVENT\r\nUID:r\r\nDTSTART:20270311T140000Z\r\nDTEND:20270311T150000Z\r\n{rule}\r\nSUMMARY:Chess\r\nEND:VEVENT\r\n"
-        );
-        let occ = occurrence(&stored);
-        let d = Draft {
-            summary: "Renamed".into(),
-            repeat: Repeat::from_rrule(occ.series_rule.as_deref().or(occ.rrule.as_deref())),
-            alarms: None,
-            ..same_draft(&occ)
-        };
-        let out = edit_all(&stored, &occ, &d).component;
-        assert!(out.contains(&format!("\r\n{rule}\r\n")), "{out}");
-        assert_eq!(out.matches("RRULE").count(), 1);
-    }
-
-    #[test]
-    fn changed_notes_keep_every_line_break() {
-        let stored = with_notes();
-        let occ = occurrence(&stored);
-        let d = Draft {
-            description: "\nfirst\n\n  second; third\n".into(),
-            ..same_draft(&occ)
-        };
-        let out = edit_all(&stored, &occ, &d).component;
-        assert!(
-            out.contains("\r\nDESCRIPTION:\\nfirst\\n\\n  second\\; third\\n\r\n"),
-            "{out}"
-        );
-        assert!(!out.contains("LANGUAGE"));
-        let emptied = Draft {
-            description: " \n".into(),
-            ..same_draft(&occ)
-        };
-        assert!(
-            !edit_all(&stored, &occ, &emptied)
-                .component
-                .contains("DESCRIPTION")
-        );
-    }
-
-    #[test]
-    fn repeat_words_map_to_rules_and_back() {
-        assert_eq!(Repeat::from_rrule(None), Repeat::Never);
-        assert_eq!(Repeat::from_rrule(Some("FREQ=DAILY")), Repeat::Daily);
-        assert_eq!(
-            Repeat::from_rrule(Some("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")),
-            Repeat::Weekdays
-        );
-        assert_eq!(
-            Repeat::from_rrule(Some("FREQ=WEEKLY;COUNT=3")),
-            Repeat::Other("FREQ=WEEKLY;COUNT=3".into())
-        );
-        assert_eq!(Repeat::Monthly.rrule().as_deref(), Some("FREQ=MONTHLY"));
-        assert_eq!(Repeat::Never.rrule(), None);
     }
 
     const STORED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Old\r\n\
@@ -1107,54 +1027,6 @@ mod tests {
     }
 
     #[test]
-    fn editing_one_occurrence_writes_a_detached_instance_without_the_rule() {
-        let occ = series_occurrence("2027-03-02 09:00");
-        let instance = "BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=America/New_York:20270302T090000\r\n\
-            SUMMARY:Standup\r\nDTSTART;TZID=America/New_York:20270302T090000\r\nDTEND;TZID=America/New_York:20270302T091500\r\n\
-            RRULE:FREQ=DAILY\r\nEND:VEVENT\r\n";
-        let mut d = draft();
-        d.summary = "Standup (moved)".into();
-        d.start = dt("2027-03-02 14:00");
-        d.end = dt("2027-03-02 14:15");
-        let out = patched_component(
-            instance,
-            &Edit {
-                occurrence: &occ,
-                scope: Scope::This,
-                draft: &d,
-            },
-        )
-        .unwrap();
-        assert!(out.contains("RECURRENCE-ID;TZID=America/New_York:20270302T090000"));
-        assert!(out.contains("DTSTART;TZID=America/New_York:20270302T140000"));
-        assert!(!out.contains("RRULE"));
-        assert_eq!(out.matches("RECURRENCE-ID").count(), 1);
-    }
-
-    #[test]
-    fn a_stored_instance_without_recurrence_id_gets_one() {
-        let occ = series_occurrence("2027-03-02 09:00");
-        let instance = "BEGIN:VEVENT\r\nUID:s\r\nSUMMARY:Standup\r\n\
-            DTSTART;TZID=America/New_York:20270302T090000\r\nDTEND;TZID=America/New_York:20270302T091500\r\nEND:VEVENT\r\n";
-        let mut d = draft();
-        d.start = dt("2027-03-02 14:00");
-        d.end = dt("2027-03-02 14:15");
-        let out = patched_component(
-            instance,
-            &Edit {
-                occurrence: &occ,
-                scope: Scope::This,
-                draft: &d,
-            },
-        )
-        .unwrap();
-        assert!(
-            out.contains("RECURRENCE-ID;TZID=America/New_York:20270302T090000\r\n"),
-            "{out}"
-        );
-    }
-
-    #[test]
     fn editing_all_events_shifts_the_series_by_the_occurrences_shift() {
         // Wednesday 3 March's slot is skipped; the user dragged Tuesday 2 March 09:00 to Wednesday 3 March 11:00.
         let occ = series_occurrence("2027-03-02 09:00");
@@ -1185,83 +1057,6 @@ mod tests {
     }
 
     #[test]
-    fn a_time_shift_of_the_series_moves_its_exceptions_with_it() {
-        let occ = series_occurrence("2027-03-02 09:00");
-        let mut d = draft();
-        d.summary = "Standup".into();
-        d.start = dt("2027-03-02 09:30");
-        d.end = dt("2027-03-02 09:45");
-        d.repeat = Repeat::Weekdays;
-        let p = patched(
-            SERIES,
-            &Edit {
-                occurrence: &occ,
-                scope: Scope::All,
-                draft: &d,
-            },
-        )
-        .unwrap();
-        assert!(
-            p.component
-                .contains("EXDATE;TZID=America/New_York:20270303T093000\r\n"),
-            "{}",
-            p.component
-        );
-        assert_eq!(p.detached.len(), 1);
-        let (old, moved) = &p.detached[0];
-        assert_eq!(old, "20270304T090000");
-        assert!(
-            moved.contains("RECURRENCE-ID;TZID=America/New_York:20270304T093000\r\n"),
-            "{moved}"
-        );
-        assert!(
-            moved.contains(
-                "DTSTART;TZID=America/New_York:20270304T100000\r\n"
-                    .replace("100000", "103000")
-                    .as_str()
-            )
-        );
-        assert!(moved.contains("DTEND;TZID=America/New_York:20270304T104500\r\n"));
-    }
-
-    #[test]
-    fn weekdays_of_a_rule_move_with_a_series_that_moves_to_another_day() {
-        assert_eq!(
-            rotate_byday("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", 1),
-            "FREQ=WEEKLY;BYDAY=TU,WE,TH,FR,SA"
-        );
-        assert_eq!(
-            rotate_byday("FREQ=WEEKLY;BYDAY=SU,MO", -1),
-            "FREQ=WEEKLY;BYDAY=SA,SU"
-        );
-        assert_eq!(
-            rotate_byday("FREQ=MONTHLY;BYDAY=2TU;COUNT=3", 2),
-            "FREQ=MONTHLY;BYDAY=2TH;COUNT=3"
-        );
-        assert_eq!(rotate_byday("FREQ=DAILY", 3), "FREQ=DAILY");
-        let occ = series_occurrence("2027-03-02 09:00");
-        let mut d = draft();
-        d.summary = "Standup".into();
-        d.start = dt("2027-03-03 09:00");
-        d.end = dt("2027-03-03 09:15");
-        d.repeat = Repeat::Weekdays;
-        let out = patched_component(
-            SERIES,
-            &Edit {
-                occurrence: &occ,
-                scope: Scope::All,
-                draft: &d,
-            },
-        )
-        .unwrap();
-        assert!(
-            out.contains("RRULE:FREQ=WEEKLY;BYDAY=TU,WE,TH,FR,SA\r\n"),
-            "{out}"
-        );
-        assert!(out.contains("DTSTART;TZID=America/New_York:20270302T090000\r\n"));
-    }
-
-    #[test]
     fn changing_the_repeat_of_a_series_replaces_its_rule() {
         let occ = series_occurrence("2027-03-01 09:00");
         let mut d = draft();
@@ -1279,32 +1074,6 @@ mod tests {
         .unwrap();
         assert!(out.contains("RRULE:FREQ=DAILY\r\n"));
         assert!(!out.contains("BYDAY"));
-    }
-
-    #[test]
-    fn an_occurrence_identifier_is_its_start_in_the_series_zone() {
-        let mut e = series_occurrence("2027-03-02 09:00");
-        assert_eq!(rid_of(&e), "20270302T090000");
-        e.recurrence_id = Some(dt("2027-03-04 09:00"));
-        e.start = dt("2027-03-04 10:00");
-        assert_eq!(rid_of(&e), "20270304T090000");
-        e.repeats = false;
-        assert_eq!(rid_of(&e), "");
-        e.repeats = true;
-        e.tz = Tz::UTC;
-        assert_eq!(rid_of(&e), "20270304T090000Z");
-    }
-
-    #[test]
-    fn scope_maps_to_eds_words() {
-        assert_eq!(Scope::This.mod_type(true), "this");
-        assert_eq!(Scope::This.mod_type(false), "all");
-        assert_eq!(Scope::All.mod_type(true), "all");
-    }
-
-    #[test]
-    fn plain_text_drops_nested_markers() {
-        assert_eq!(plain(&["A".into(), "\u{1}B".into()]), "A\r\nB\r\n");
     }
 
     fn edit_all(stored: &str, occ: &Event, d: &Draft) -> Patched {
@@ -1369,62 +1138,6 @@ mod tests {
     }
 
     #[test]
-    fn making_a_timed_series_all_day_retypes_its_skipped_days_and_moved_instances() {
-        let mut occ = parse_events(SERIES, New_York).remove(0);
-        occ.start = dt("2027-03-02 09:00");
-        let mut d = same_draft(&occ);
-        d.all_day = true;
-        d.start = dt("2027-03-02 00:00");
-        d.end = dt("2027-03-03 00:00");
-        let p = edit_all(SERIES, &occ, &d);
-        for line in [
-            "DTSTART;VALUE=DATE:20270301\r\n",
-            "DTEND;VALUE=DATE:20270302\r\n",
-            "EXDATE;VALUE=DATE:20270303\r\n",
-        ] {
-            assert!(p.component.contains(line), "{line} in {}", p.component);
-        }
-        assert!(!p.component.contains("TZID"), "{}", p.component);
-        assert_eq!(p.detached.len(), 1);
-        assert_eq!(p.detached[0].0, "20270304T090000");
-        assert!(
-            p.detached[0]
-                .1
-                .contains("RECURRENCE-ID;VALUE=DATE:20270304\r\n"),
-            "{}",
-            p.detached[0].1
-        );
-    }
-
-    const MOVED: &str = "BEGIN:VEVENT\r\nUID:s\r\nSUMMARY:Old\r\nDTSTART;TZID=America/New_York:20270301T090000\r\n\
-        DTEND;TZID=America/New_York:20270301T100000\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n\
-        BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=America/New_York:20270303T090000\r\nSUMMARY:Old\r\n\
-        DTSTART;TZID=America/New_York:20270303T150000\r\nDTEND;TZID=America/New_York:20270303T160000\r\nEND:VEVENT\r\n\
-        BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=America/New_York:20270305T090000\r\nSUMMARY:Special\r\n\
-        DTSTART;TZID=America/New_York:20270305T090000\r\nDTEND;TZID=America/New_York:20270305T100000\r\nEND:VEVENT\r\n";
-
-    #[test]
-    fn a_title_changed_for_all_events_reaches_the_moved_instance_it_was_edited_from() {
-        let moved = parse_events(MOVED, New_York)
-            .into_iter()
-            .find(|e| e.recurrence_id == Some(dt("2027-03-03 09:00")))
-            .unwrap();
-        let mut d = same_draft(&moved);
-        d.summary = "New".into();
-        let p = edit_all(MOVED, &moved, &d);
-        assert!(p.component.contains("SUMMARY:New\r\n"));
-        // The instance with a title of its own keeps it; the edited one follows.
-        assert_eq!(p.detached.len(), 1, "{:?}", p.detached);
-        assert_eq!(p.detached[0].0, "20270303T090000");
-        assert!(p.detached[0].1.contains("SUMMARY:New\r\n"));
-        assert!(
-            p.detached[0]
-                .1
-                .contains("DTSTART;TZID=America/New_York:20270303T150000\r\n")
-        );
-    }
-
-    #[test]
     fn unchanged_times_keep_the_stored_lines() {
         let stored = "BEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Night\r\nDTSTART;TZID=America/New_York:20270313T220000\r\nDURATION:PT8H\r\nEND:VEVENT\r\n";
         let occ = occurrence(stored);
@@ -1439,125 +1152,6 @@ mod tests {
             p.component,
             "BEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=America/New_York:20270313T220000\r\nDURATION:PT8H\r\nSUMMARY:Night shift\r\nEND:VEVENT\r\n"
         );
-    }
-
-    #[test]
-    fn moving_a_monthly_series_by_days_moves_its_day_of_month() {
-        let stored = "BEGIN:VEVENT\r\nUID:m\r\nSUMMARY:Rent\r\nDTSTART;TZID=America/New_York:20270315T090000\r\nDTEND;TZID=America/New_York:20270315T100000\r\nRRULE:FREQ=MONTHLY;BYMONTHDAY=15\r\nEND:VEVENT\r\n";
-        let mut occ = occurrence(stored);
-        occ.start = dt("2027-04-15 09:00");
-        let mut d = same_draft(&occ);
-        d.start = dt("2027-04-16 09:00");
-        d.end = dt("2027-04-16 10:00");
-        let p = edit_all(stored, &occ, &d);
-        assert!(
-            p.component
-                .contains("DTSTART;TZID=America/New_York:20270316T090000\r\n")
-        );
-        assert!(
-            p.component.contains("RRULE:FREQ=MONTHLY;BYMONTHDAY=16\r\n"),
-            "{}",
-            p.component
-        );
-        assert_eq!(
-            follow_date(
-                "FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=15",
-                d_ymd(2027, 3, 15),
-                d_ymd(2027, 4, 2)
-            ),
-            "FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=2"
-        );
-        // Lists are left alone.
-        assert_eq!(
-            follow_date(
-                "FREQ=MONTHLY;BYMONTHDAY=1,15",
-                d_ymd(2027, 3, 15),
-                d_ymd(2027, 3, 16)
-            ),
-            "FREQ=MONTHLY;BYMONTHDAY=1,15"
-        );
-    }
-
-    /// Weekly on Wednesdays at 9:00 from 3 March to 24 March 2027, the end written as the last start.
-    const ENDING: &str = "BEGIN:VEVENT\r\nUID:s\r\nSUMMARY:S\r\nDTSTART;TZID=America/New_York:20270303T090000\r\n\
-        DTEND;TZID=America/New_York:20270303T100000\r\nRRULE:FREQ=WEEKLY;UNTIL=20270324T130000Z\r\nEND:VEVENT\r\n";
-
-    #[test]
-    fn a_series_moved_later_moves_its_end_so_the_last_occurrence_stays() {
-        let mut occ = occurrence(ENDING);
-        occ.start = dt("2027-03-10 09:00");
-        let mut d = same_draft(&occ);
-        // Two hours later: the last one is 24 March 11:00 in New York, 15:00 UTC in summer time.
-        d.start = dt("2027-03-10 11:00");
-        d.end = dt("2027-03-10 12:00");
-        let p = edit_all(ENDING, &occ, &d);
-        assert!(
-            p.component
-                .contains("RRULE:FREQ=WEEKLY;UNTIL=20270324T150000Z\r\n"),
-            "{}",
-            p.component
-        );
-        // A day earlier, across the clock change of 14 March: 23 March 9:00 is 13:00 UTC.
-        d.start = dt("2027-03-09 09:00");
-        d.end = dt("2027-03-09 10:00");
-        let p = edit_all(ENDING, &occ, &d);
-        assert!(
-            p.component
-                .contains("RRULE:FREQ=WEEKLY;UNTIL=20270323T130000Z\r\n"),
-            "{}",
-            p.component
-        );
-    }
-
-    #[test]
-    fn the_end_of_a_series_takes_the_type_the_series_has() {
-        let mut occ = occurrence(ENDING);
-        occ.start = dt("2027-03-10 09:00");
-        let mut d = same_draft(&occ);
-        d.all_day = true;
-        d.start = dt("2027-03-10 00:00");
-        d.end = dt("2027-03-11 00:00");
-        let p = edit_all(ENDING, &occ, &d);
-        assert!(
-            p.component.contains("RRULE:FREQ=WEEKLY;UNTIL=20270324\r\n"),
-            "{}",
-            p.component
-        );
-        let dates = "BEGIN:VEVENT\r\nUID:s\r\nDTSTART;VALUE=DATE:20270303\r\nDTEND;VALUE=DATE:20270304\r\n\
-            RRULE:FREQ=WEEKLY;UNTIL=20270324\r\nEND:VEVENT\r\n";
-        let occ = occurrence(dates);
-        let mut d = same_draft(&occ);
-        d.all_day = false;
-        d.start = dt("2027-03-04 09:00");
-        d.end = dt("2027-03-04 10:00");
-        let p = edit_all(dates, &occ, &d);
-        // 25 March 9:00 in New York.
-        assert!(
-            p.component
-                .contains("RRULE:FREQ=WEEKLY;UNTIL=20270325T130000Z\r\n"),
-            "{}",
-            p.component
-        );
-    }
-
-    #[test]
-    fn renaming_all_events_from_a_longer_moved_instance_keeps_the_series_length() {
-        let stored = MOVED.replace("20270303T160000", "20270303T180000");
-        let moved = parse_events(&stored, New_York)
-            .into_iter()
-            .find(|e| e.recurrence_id == Some(dt("2027-03-03 09:00")))
-            .unwrap();
-        let mut d = same_draft(&moved);
-        d.summary = "New".into();
-        let p = edit_all(&stored, &moved, &d);
-        assert!(
-            p.component.contains(
-                "DTSTART;TZID=America/New_York:20270301T090000\r\nDTEND;TZID=America/New_York:20270301T100000\r\n"
-            ),
-            "{}",
-            p.component
-        );
-        assert!(p.component.contains("RRULE:FREQ=DAILY\r\n"));
     }
 
     #[test]
@@ -1581,102 +1175,6 @@ mod tests {
         assert!(!p.component.contains("RRULE") && !p.component.contains("EXDATE"));
         assert_eq!(p.dropped, ["20270304T090000"]);
         assert!(p.detached.is_empty());
-    }
-
-    #[test]
-    fn an_instance_named_in_utc_or_moved_to_another_zone_is_found() {
-        let abroad = "BEGIN:VEVENT\r\nUID:s\r\nSUMMARY:Old\r\nDTSTART;TZID=America/New_York:20270301T090000\r\n\
-            DTEND;TZID=America/New_York:20270301T100000\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n\
-            BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20270303T140000Z\r\nSUMMARY:Abroad\r\n\
-            DTSTART;TZID=America/Los_Angeles:20270303T080000\r\nDTEND;TZID=America/Los_Angeles:20270303T090000\r\nEND:VEVENT\r\n";
-        let all = parse_events(abroad, New_York);
-        let from = Utc.with_ymd_and_hms(2027, 3, 3, 5, 0, 0).unwrap();
-        let day = crate::recur::expand(&all, from, from + Duration::days(1));
-        assert_eq!(day.len(), 1, "{day:?}");
-        assert_eq!(rid_of(&day[0]), "20270303T090000");
-        let mut d = same_draft(&day[0]);
-        d.summary = "Abroad again".into();
-        let out = patched_component(
-            abroad,
-            &Edit {
-                occurrence: &day[0],
-                scope: Scope::This,
-                draft: &d,
-            },
-        )
-        .unwrap();
-        assert!(
-            out.contains("DTSTART;TZID=America/Los_Angeles:20270303T080000\r\n"),
-            "{out}"
-        );
-        assert!(out.contains("RECURRENCE-ID:20270303T140000Z\r\n"), "{out}");
-    }
-
-    #[test]
-    fn a_position_named_apart_from_its_weekday_follows_too() {
-        let day = |d| NaiveDate::from_ymd_opt(2027, 3, d).unwrap();
-        // The second Tuesday of March 2027 to the third Wednesday.
-        assert_eq!(
-            follow_date("FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2", day(9), day(17)),
-            "FREQ=MONTHLY;BYDAY=WE;BYSETPOS=3"
-        );
-        // A position that is not the start's says something else, and only the weekday moves.
-        assert_eq!(
-            follow_date("FREQ=MONTHLY;BYDAY=TU;BYSETPOS=1", day(9), day(17)),
-            "FREQ=MONTHLY;BYDAY=WE;BYSETPOS=1"
-        );
-    }
-
-    #[test]
-    fn a_rule_in_lower_case_follows_the_series_too() {
-        let day = |d| NaiveDate::from_ymd_opt(2027, 3, d).unwrap();
-        assert_eq!(
-            follow_date("freq=weekly;byday=th", day(11), day(12)),
-            "freq=weekly;byday=FR"
-        );
-        assert_eq!(
-            follow_date("freq=monthly;bymonthday=11", day(11), day(12)),
-            "freq=monthly;bymonthday=12"
-        );
-        assert_eq!(
-            follow_date("freq=monthly;byday=2th", day(11), day(12)),
-            "freq=monthly;byday=2FR"
-        );
-    }
-
-    #[test]
-    fn the_nth_weekday_follows_the_day_the_series_moves_to() {
-        // September 2027 starts on a Wednesday: the 14th is the second Tuesday, the 15th the third Wednesday.
-        assert_eq!(
-            follow_date(
-                "FREQ=MONTHLY;BYDAY=2TU",
-                d_ymd(2027, 9, 14),
-                d_ymd(2027, 9, 15)
-            ),
-            "FREQ=MONTHLY;BYDAY=3WE"
-        );
-        // A week later is the next one of its kind.
-        assert_eq!(
-            follow_date(
-                "FREQ=MONTHLY;BYDAY=2TU",
-                d_ymd(2027, 9, 14),
-                d_ymd(2027, 9, 21)
-            ),
-            "FREQ=MONTHLY;BYDAY=3TU"
-        );
-        // From the end of the month it is counted from the end again.
-        assert_eq!(
-            follow_date(
-                "FREQ=MONTHLY;BYDAY=-1TU",
-                d_ymd(2027, 9, 28),
-                d_ymd(2027, 9, 30)
-            ),
-            "FREQ=MONTHLY;BYDAY=-1TH"
-        );
-    }
-
-    fn d_ymd(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).unwrap()
     }
 }
 

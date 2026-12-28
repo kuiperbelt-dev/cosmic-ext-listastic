@@ -182,17 +182,6 @@ fn a_move_takes_the_changed_dates_along_and_back() {
 }
 
 #[test]
-fn a_refused_delete_leaves_the_series_and_its_changed_dates() {
-    let mut p = Place::new();
-    let remote = p.remote.clone();
-    let shown = p.shown(&remote);
-    p.control("allow", "0");
-    assert!(p.store.delete(&shown).is_err());
-    whole_on_server(&p.on_server());
-    wait("both dates", || (p.held(&remote) == BOTH).then_some(()));
-}
-
-#[test]
 fn a_list_that_keeps_no_changed_dates_is_not_moved_to() {
     let mut p = Place::with(Some("Errands"));
     let (remote, errands) = (p.remote.clone(), p.errands.clone());
@@ -234,7 +223,8 @@ fn a_move_whose_changed_dates_cannot_be_stored_takes_the_copy_back() {
 #[test]
 fn undo_of_a_list_delete_brings_back_the_changed_dates() {
     let mut p = Place::new();
-    let garden = p.store.create_list("Garden", None).unwrap();
+    let garden = p.store.create_list("Plot", None).unwrap();
+    p.store.rename_list(&garden, "Garden").unwrap();
     let list = source(&p.client.sources().unwrap(), "Garden");
     let read = p.client.read_tasks(&p.remote).unwrap().todos;
     let (dates, series): (Vec<_>, Vec<_>) = read

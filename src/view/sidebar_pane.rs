@@ -1,6 +1,7 @@
 //! Sidebar of the window.
 
 use super::*;
+use std::collections::HashMap;
 
 fn tile<'a>(s: SmartList, count: Option<usize>, selected: bool) -> Element<'a, Message> {
     let sp = theme::spacing();
@@ -9,7 +10,7 @@ fn tile<'a>(s: SmartList, count: Option<usize>, selected: bool) -> Element<'a, M
         .push(disc(
             smart_color(s),
             28.0,
-            Some(icon::from_name(smart_icon(s)).size(16).into()),
+            Some(mark(smart_icon(s), 16, smart_color(s))),
         ))
         .push(widget::space::horizontal().width(Length::Fill))
         .push_maybe(count.map(|n| text::title3(n.to_string())));
@@ -27,7 +28,7 @@ fn tile<'a>(s: SmartList, count: Option<usize>, selected: bool) -> Element<'a, M
 }
 
 /// `alone` when it has the window to itself.
-pub(super) fn sidebar(app: &App, alone: bool) -> Element<'_, Message> {
+pub(super) fn side_pane(app: &App, alone: bool) -> Element<'_, Message> {
     let sp = theme::spacing();
     let c = smart::counts(&app.tasks, app.now);
     let sel = |s: SmartList| app.search.is_empty() && app.nav == Nav::Smart(s);
@@ -55,7 +56,9 @@ pub(super) fn sidebar(app: &App, alone: bool) -> Element<'_, Message> {
         )
         .push(tile(SmartList::Completed, None, sel(SmartList::Completed)));
 
-    let mut lists = column::with_capacity(8).spacing(sp.space_xxxs);
+    // The panel's scroll bar lies over its right edge.
+    let tiles = container(tiles).padding([0, sp.space_xxs, 0, 0]);
+    let mut rows: Vec<Element<'_, Message>> = vec![tiles.into()];
     // Shown alone, the sidebar has no bar beside it.
     let bars = if alone {
         Vec::new()
@@ -64,82 +67,82 @@ pub(super) fn sidebar(app: &App, alone: bool) -> Element<'_, Message> {
     };
     // The account's UID tells two accounts of one name apart.
     let mut account: Option<(&str, &str)> = None;
-    for l in &app.lists {
-        // This computer is one heading, also with a list in it that has a password of its own.
-        let uid = if l.account == reminders_core::store::LOCAL_ACCOUNT {
-            ""
-        } else {
-            app.list_accounts.get(&l.id).map_or("", String::as_str)
-        };
-        if account != Some((l.account.as_str(), uid)) {
-            account = Some((l.account.as_str(), uid));
-            lists = lists.push(
+    for (slot, l) in app.lists.iter().enumerate() {
+        let (name, uid) = app.list_group(l);
+        if account != Some((name, uid)) {
+            account = Some((name, uid));
+            rows.push(
                 container(crate::accounts_view::heading(
                     l.account.clone(),
                     app.sign_ins.trouble(uid),
                     app.sign_ins.link(uid, &bars),
                 ))
-                .padding([sp.space_s, sp.space_xs, sp.space_xxxs, sp.space_xs]),
+                .padding([sp.space_xxs, sp.space_s, 0, sp.space_s])
+                .into(),
             );
         }
         let selected = app.search.is_empty() && app.nav == Nav::List(l.id.clone());
-        let r = row::with_capacity(3)
-            .spacing(sp.space_xs)
-            .align_y(Alignment::Center)
-            .push(disc(
-                list_color(Some(l)),
-                24.0,
-                Some(icon::from_name("view-list-symbolic").size(14).into()),
-            ))
-            .push(one_line(text::body(l.name.clone())).width(Length::Fill))
-            .push(text::caption(
-                smart::open_count(&app.tasks, &l.id).to_string(),
-            ));
         // A reminder dragged over the row would be dropped into this list.
         let target = app.drop_list() == Some(l.id.as_str());
-        let item = button::custom(r)
-            .padding([sp.space_xxs, sp.space_xs])
-            .width(Length::Fill)
-            .class(row_button(selected || target))
-            .on_press(Message::Nav(Nav::List(l.id.clone())));
-        lists = lists.push(
-            widget::mouse_area(item)
-                .on_enter(Message::DragList(l.id.clone()))
-                .on_exit(Message::DragListLeave(l.id.clone())),
+        let dragged = app
+            .list_drag
+            .as_ref()
+            .is_some_and(|d| d.moved && d.id == l.id);
+        let row = sidebar::row(l.name.clone(), Message::Nav(Nav::List(l.id.clone())))
+            .lead(disc(
+                list_color(Some(l)),
+                20.0,
+                Some(mark("view-list-symbolic", 12, list_color(Some(l)))),
+            ))
+            .count(smart::open_count(&app.tasks, &l.id))
+            .open(selected || target || dragged)
+            .on_press_down(Message::ListPress(l.id.clone()))
+            .id(widget::Id::from(format!("list-{}", l.id)));
+        let row = match app.unreached.contains(&l.id) {
+            true => row.trail(widget::tooltip(
+                icon::from_name("dialog-warning-symbolic").size(16),
+                text::body(fl!("list-unreached")),
+                widget::tooltip::Position::Bottom,
+            )),
+            false => row,
+        };
+        let area = widget::mouse_area(row)
+            .on_enter(Message::DragList(l.id.clone(), slot))
+            .on_exit(Message::DragListLeave(l.id.clone()))
+            .on_right_press(Message::ContextList(l.id.clone()));
+        let delete = match app.deletable(&l.id) {
+            true => Item::Button(fl!("list-delete"), None, MenuAction::DeleteRowList),
+            false => Item::ButtonDisabled(fl!("list-delete"), None, MenuAction::DeleteRowList),
+        };
+        let menu = vec![
+            Item::Button(fl!("menu-list-edit"), None, MenuAction::EditRowList),
+            delete,
+        ];
+        rows.push(
+            widget::context_menu(area, Some(widget::menu::items(&HashMap::new(), menu)))
+                .on_surface_action(Message::Surface)
+                .into(),
         );
     }
-    let link = |name: &'static str, label: String, on_press: Message| {
-        button::custom(
-            row::with_capacity(2)
-                .spacing(sp.space_xs)
-                .align_y(Alignment::Center)
-                .push(icon::from_name(name).size(16))
-                .push(text::body(label).class(theme::Text::Custom(accent_text))),
-        )
-        .padding([sp.space_xxs, sp.space_xs])
-        .class(row_button(false))
-        .on_press(on_press)
-    };
-    column::with_capacity(3)
-        .width(if alone {
-            Length::Fill
-        } else {
-            Length::Fixed(SIDEBAR_W)
-        })
-        .spacing(sp.space_xs)
-        .push(tiles)
-        .push(widget::scrollable(lists).height(Length::Fill))
+    // At the foot, since it belongs to no account, and only while there is something in it or it is open.
+    let deleted = (!app.deleted.is_empty() || app.nav == Nav::Deleted).then(|| {
+        sidebar::row(fl!("recently-deleted"), Message::Nav(Nav::Deleted))
+            .icon("edit-delete-symbolic")
+            .count(app.deleted.len())
+            .open(app.search.is_empty() && app.nav == Nav::Deleted)
+    });
+    let foot = column::with_capacity(3)
+        .spacing(sp.space_xxs)
+        .push_maybe(deleted)
+        .push(sidebar::row(fl!("list-add"), Message::ListNew).icon("list-add-symbolic"))
         .push(
-            widget::flex_row(vec![
-                link("list-add-symbolic", fl!("list-add"), Message::ListNew).into(),
-                link(
-                    "system-users-symbolic",
-                    fl!("menu-accounts"),
-                    Message::Menu(MenuAction::Accounts),
-                )
-                .into(),
-            ])
-            .spacing(sp.space_xxs),
-        )
-        .into()
+            sidebar::row(fl!("menu-accounts"), Message::Menu(MenuAction::Accounts))
+                .icon("system-users-symbolic"),
+        );
+    let width = if alone {
+        Length::Fill
+    } else {
+        Length::Fixed(SIDEBAR_W)
+    };
+    sidebar::panel(rows, Some(foot.into()), width, false)
 }

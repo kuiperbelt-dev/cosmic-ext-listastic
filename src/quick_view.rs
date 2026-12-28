@@ -10,7 +10,7 @@ use cosmic::widget::text_editor::Binding;
 use cosmic::widget::{self, button, column, container, icon, row, text};
 use cosmic::{Element, theme};
 use reminders_core::quick::{self, PartKind};
-use reminders_core::{Task, TaskList};
+use reminders_core::{TaskList, plan};
 
 use crate::app::{App, Message, QuickPreview};
 use crate::fl;
@@ -25,7 +25,6 @@ pub enum Tone {
     Repeat,
     Priority,
     List,
-    MissingList,
     Flag,
 }
 
@@ -47,7 +46,6 @@ impl Tone {
             Tone::Repeat => c.palette.accent_purple,
             Tone::Priority => c.palette.accent_pink,
             Tone::List => c.palette.accent_orange,
-            Tone::MissingList => c.destructive_text_color(),
             Tone::Flag => c.palette.accent_yellow,
         }
         .into()
@@ -112,7 +110,7 @@ fn format(tone: &Tone, t: &cosmic::Theme) -> Format<cosmic::iced::Font> {
     }
 }
 
-/// The recognized words of every line, with a list name that matches no writable list marked.
+/// The recognized words of every line. A `#word` that names no writable list is not one.
 fn spans(app: &App, text: &str) -> Spans {
     let names: Vec<String> = app
         .lists
@@ -122,25 +120,20 @@ fn spans(app: &App, text: &str) -> Spans {
         .collect();
     let lines: Vec<&str> = text.split('\n').collect();
     Spans(
-        quick::line_parts(text, app.now)
+        quick::line_parts_plain(text, app.now, &app.quick_plain)
             .into_iter()
             .enumerate()
             .map(|(i, parts)| {
                 parts
                     .into_iter()
-                    .map(|p| {
-                        let missing = p.kind == PartKind::List
-                            && lines
+                    .filter(|p| {
+                        p.kind != PartKind::List
+                            || lines
                                 .get(i)
                                 .and_then(|l| l.get(p.range.start + 1..p.range.end))
-                                .is_some_and(|n| quick::match_lists(n, &names).is_empty());
-                        let tone = if missing {
-                            Tone::MissingList
-                        } else {
-                            Tone::of(p.kind)
-                        };
-                        (p.range, tone)
+                                .is_some_and(|n| !quick::match_lists(n, &names).is_empty())
                     })
+                    .map(|p| (p.range, Tone::of(p.kind)))
                     .collect()
             })
             .collect(),
@@ -212,13 +205,16 @@ fn details<'a>(app: &'a App, p: &QuickPreview<'a>) -> Element<'a, Message> {
         text::body(q.title.clone())
     };
     col = col.push(field_row(fl!("quick-title"), None, one_line(title).into()));
-    if let Some(d) = q.due {
-        col = col.push(field_row(
-            fl!("quick-due"),
-            Some(Tone::Due),
-            text::body(fmt::due_text(d, app.now, app.h24)).into(),
-        ));
-    }
+    let due = match q.due {
+        Some(d) => text::body(fmt::due_text(d, app.now, app.h24)),
+        None if q.bad_date => text::body(fl!("date-unreadable")).class(theme::Text::Custom(red)),
+        None => text::body(fl!("date-placeholder")).class(theme::Text::Custom(muted)),
+    };
+    col = col.push(field_row(
+        fl!("quick-due"),
+        q.due.map(|_| Tone::Due),
+        due.into(),
+    ));
     if let Some(r) = &q.repeat {
         col = col.push(field_row(
             fl!("quick-repeat"),
@@ -246,35 +242,21 @@ fn details<'a>(app: &'a App, p: &QuickPreview<'a>) -> Element<'a, Message> {
         ));
     }
     let list_value: Element<'a, Message> = match p.list {
-        Some(l) if p.found => list_name(l),
-        _ => text::body(fl!(
-            "quick-no-list",
-            name = q.list.clone().unwrap_or_default()
-        ))
-        .class(theme::Text::Custom(red))
-        .into(),
+        Some(l) => list_name(l),
+        None => text::body(fl!("no-writable-list"))
+            .class(theme::Text::Custom(red))
+            .into(),
     };
-    col = col.push(field_row(
-        fl!("quick-list"),
-        Some(if p.found {
-            Tone::List
-        } else {
-            Tone::MissingList
-        }),
-        list_value,
-    ));
+    col = col.push(field_row(fl!("quick-list"), None, list_value));
     if !q.subtasks.is_empty() {
         col = col.push(
             text::caption(fl!("quick-subtasks", count = q.subtasks.len()))
                 .class(theme::Text::Custom(muted)),
         );
     }
-    if let (true, Some(l)) = (p.found, p.list) {
-        let mut probe = Task::new("");
-        probe.due = q.due;
-        probe.repeat = q.repeat.clone();
-        probe.priority = q.priority;
-        let lost = l.caps.cannot_keep(&probe);
+    if let Some(l) = p.list {
+        let probe = &plan::reminders(q, "")[0];
+        let lost = l.caps.cannot_keep(probe);
         if !lost.is_empty() {
             col = col.push(text::caption(fmt::kept_here(&lost)).class(theme::Text::Custom(muted)));
         }
@@ -292,9 +274,8 @@ fn batch<'a>(previews: &[QuickPreview<'a>]) -> Element<'a, Message> {
         let mut r = row::with_capacity(3)
             .spacing(sp.space_xs)
             .align_y(Alignment::Center);
-        match p.list {
-            Some(l) if p.found => r = r.push(disc(list_color(Some(l)), 8.0, None)),
-            _ => r = r.push(disc(Tone::MissingList.color(&theme::active()), 8.0, None)),
+        if let Some(l) = p.list {
+            r = r.push(disc(list_color(Some(l)), 8.0, None));
         }
         let title = if p.q.title.is_empty() {
             fl!("quick-no-title")
@@ -304,15 +285,6 @@ fn batch<'a>(previews: &[QuickPreview<'a>]) -> Element<'a, Message> {
         r = r.push(one_line(text::caption(title)).width(Length::Fill));
         if let Some(l) = p.list {
             r = r.push(text::caption(l.name.clone()).class(theme::Text::Custom(muted)));
-        }
-        if !p.found {
-            r = r.push(
-                text::caption(fl!(
-                    "quick-no-list",
-                    name = p.q.list.clone().unwrap_or_default()
-                ))
-                .class(theme::Text::Custom(red)),
-            );
         }
         col = col.push(r);
     }
@@ -364,10 +336,13 @@ pub fn quick_add(app: &App) -> Element<'_, Message> {
         [one] => col = col.push(details(app, one)),
         [] => {
             if let Some(l) = app.quick_target() {
-                col = col.push(field_row(fl!("quick-list"), Some(Tone::List), list_name(l)));
+                col = col.push(field_row(fl!("quick-list"), None, list_name(l)));
             }
         }
         many => col = col.push(batch(many)),
+    }
+    if let Some(why) = &app.quick_failed {
+        col = col.push(text::body(why.clone()).class(theme::Text::Custom(red)));
     }
     col = col.push(
         row::with_capacity(2)

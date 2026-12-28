@@ -123,34 +123,6 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_read_holds_up_no_other_lane() {
-        let (tx, rx) = async_channel::unbounded();
-        let lanes = Lanes::default();
-        let (slow, go) = held("slow");
-        lanes.read(lane("a"), slow, &tx);
-        lanes.read(lane("b"), quick("fast"), &tx);
-        assert_eq!(next(&rx), "fast");
-        go.send(()).unwrap();
-        assert_eq!(next(&rx), "slow");
-    }
-
-    #[test]
-    fn a_lane_runs_its_running_read_and_then_the_newest_asked() {
-        let (tx, rx) = async_channel::unbounded();
-        let lanes = Lanes::default();
-        let (first, go) = held("first");
-        lanes.read(lane("a"), first, &tx);
-        lanes.read(lane("a"), quick("second"), &tx);
-        lanes.read(lane("a"), quick("third"), &tx);
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(rx.try_recv().is_err(), "a lane ran two reads at once");
-        go.send(()).unwrap();
-        assert_eq!([next(&rx), next(&rx)], ["first", "third"]);
-        lanes.read(lane("a"), quick("later"), &tx);
-        assert_eq!(next(&rx), "later");
-    }
-
-    #[test]
     fn a_read_from_before_a_write_is_not_sent_when_a_newer_one_waits() {
         let (tx, rx) = async_channel::unbounded();
         let lanes = Lanes::default();

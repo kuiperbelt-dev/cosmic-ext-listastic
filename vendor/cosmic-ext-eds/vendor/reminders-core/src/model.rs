@@ -11,6 +11,11 @@ use crate::series::{self, Followed};
 /// Present once the person has set Notify to None.
 const NOTIFY_OFF: &str = "X-COSMIC-LISTASTIC-NOTIFY-OFF";
 
+/// The [`Task::notify`] of a date with no time that alerts at 9:00 on the day itself.
+pub const ON_THE_DAY: i32 = -9 * 60;
+/// And the one that alerts at 9:00 the day before.
+pub const DAY_BEFORE: i32 = 15 * 60;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Due {
     Date(NaiveDate),
@@ -157,8 +162,9 @@ pub struct Task {
     pub due: Option<Due>,
     pub due_zone: Option<DueZone>,
     pub repeat: Option<Repeat>,
-    /// Minutes before the due time to notify; 0 is at the due time.
-    pub notify: Option<u32>,
+    /// Minutes before the due time to notify; 0 is at the due time. A date with no time counts from its
+    /// midnight, so there [`ON_THE_DAY`] is a morning after it.
+    pub notify: Option<i32>,
     /// The alarm component `notify` was read from, written back with only its trigger changed.
     pub alarm: Option<Component>,
     pub priority: Priority,
@@ -230,10 +236,10 @@ impl Task {
         }
     }
 
-    /// Sets the due date. A reminder that gains a time starts notifying at it, when its list keeps a notify
-    /// time (`can_notify`) and its alert was not turned off by hand. One that loses its time stops notifying
-    /// "at due time", which would be midnight.
-    pub fn set_due(&mut self, due: Option<Due>, can_notify: bool) {
+    /// Sets the due date. A reminder that gains a time starts notifying at it, unless its alert was turned off
+    /// by hand; a list that keeps no notify time has it kept on this computer. One that loses its time stops
+    /// notifying "at due time", which would be midnight.
+    pub fn set_due(&mut self, due: Option<Due>) {
         let timed = |d: Option<Due>| d.is_some_and(|d| d.time().is_some());
         let (had, has) = (timed(self.due), timed(due));
         if self.due != due {
@@ -245,7 +251,12 @@ impl Task {
             }
         }
         self.due = due;
-        if !had && has && can_notify && self.notify.is_none() && !self.notify_turned_off() {
+        // The two morning alerts of a date become the matching ones of a time.
+        if !had && has && self.notify == Some(ON_THE_DAY) {
+            self.notify = Some(0);
+        } else if !had && has && self.notify == Some(DAY_BEFORE) {
+            self.notify = Some(1440);
+        } else if !had && has && self.notify.is_none() && !self.notify_turned_off() {
             self.notify = Some(0);
         } else if had && !has && self.notify == Some(0) {
             self.notify = None;
@@ -253,7 +264,7 @@ impl Task {
     }
 
     /// The person's own choice of notify time; `None` stays until they choose another.
-    pub fn choose_notify(&mut self, minutes: Option<u32>) {
+    pub fn choose_notify(&mut self, minutes: Option<i32>) {
         self.notify = minutes;
         self.extra_props.retain(|p| p.name != NOTIFY_OFF);
         if minutes.is_none() {
@@ -346,6 +357,19 @@ mod tests {
             .unwrap()
             .and_hms_opt(h, 0, 0)
             .unwrap()
+    }
+
+    #[test]
+    fn a_dates_morning_alerts_become_those_of_a_time() {
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
+        let timed = Due::DateTime(date.and_hms_opt(14, 0, 0).unwrap());
+        for (of_date, of_time) in [(ON_THE_DAY, 0), (DAY_BEFORE, 1440)] {
+            let mut t = Task::new("x");
+            t.set_due(Some(Due::Date(date)));
+            t.choose_notify(Some(of_date));
+            t.set_due(Some(timed));
+            assert_eq!(t.notify, Some(of_time));
+        }
     }
 
     #[test]
@@ -446,40 +470,37 @@ mod tests {
     #[test]
     fn a_first_time_turns_notify_on_and_a_date_alone_does_not() {
         let mut t = Task::new("a");
-        t.set_due(day(), true);
+        t.set_due(day());
         assert_eq!(t.notify, None);
-        t.set_due(timed(9), true);
+        t.set_due(timed(9));
         assert_eq!(t.notify, Some(0));
-        let mut read_only_alarms = Task::new("b");
-        read_only_alarms.set_due(timed(9), false);
-        assert_eq!(read_only_alarms.notify, None);
     }
 
     #[test]
     fn a_chosen_notify_time_is_kept_when_the_time_changes() {
         let mut t = Task::new("a");
-        t.set_due(timed(9), true);
+        t.set_due(timed(9));
         t.choose_notify(Some(15));
-        t.set_due(timed(10), true);
+        t.set_due(timed(10));
         assert_eq!(t.notify, Some(15));
     }
 
     #[test]
     fn notify_turned_off_by_hand_stays_off_through_new_times_and_a_saved_file() {
         let mut t = Task::new("a");
-        t.set_due(timed(9), true);
+        t.set_due(timed(9));
         t.choose_notify(None);
-        t.set_due(timed(10), true);
+        t.set_due(timed(10));
         assert_eq!(t.notify, None);
-        t.set_due(day(), true);
+        t.set_due(day());
         let mut again = ical::parse_todo(&ical::write_todo(&t)).unwrap();
-        again.set_due(timed(11), true);
+        again.set_due(timed(11));
         assert_eq!(again.notify, None);
         // Choosing a time again undoes it.
         again.choose_notify(Some(5));
         again.choose_notify(Some(0));
-        again.set_due(day(), true);
-        again.set_due(timed(12), true);
+        again.set_due(day());
+        again.set_due(timed(12));
         assert_eq!(again.notify, Some(0));
     }
 
@@ -554,14 +575,14 @@ mod tests {
     fn the_start_of_a_repeat_follows_a_changed_due() {
         let text = "DTSTART:20270308T090000\r\nDUE:20270308T090000\r\nRRULE:FREQ=DAILY\r\n";
         let mut t = read(text);
-        t.set_due(Some(Due::DateTime(at(2027, 3, 8, 8))), true);
+        t.set_due(Some(Due::DateTime(at(2027, 3, 8, 8))));
         assert_eq!(
             lines(&t, &["DTSTART", "DUE"]),
             ["DTSTART:20270308T080000", "DUE:20270308T080000"]
         );
         // A date alone: both are dates.
         let mut t = read(text);
-        t.set_due(day(), true);
+        t.set_due(day());
         assert_eq!(
             lines(&t, &["DTSTART", "DUE"]),
             ["DTSTART;VALUE=DATE:20270308", "DUE;VALUE=DATE:20270308"]
@@ -572,13 +593,13 @@ mod tests {
     fn a_start_of_its_own_stays_unless_the_due_moves_before_it_or_changes_kind() {
         let text = "DTSTART:20270308T090000\r\nDUE:20270310T170000\r\n";
         let mut t = read(text);
-        t.set_due(Some(Due::DateTime(at(2027, 3, 9, 17))), true);
+        t.set_due(Some(Due::DateTime(at(2027, 3, 9, 17))));
         assert_eq!(lines(&t, &["DTSTART"]), ["DTSTART:20270308T090000"]);
-        t.set_due(Some(Due::DateTime(at(2027, 3, 7, 17))), true);
+        t.set_due(Some(Due::DateTime(at(2027, 3, 7, 17))));
         assert_eq!(lines(&t, &["DTSTART"]), ["DTSTART:20270307T170000"]);
         let mut t = read(text);
         let last = NaiveDate::from_ymd_opt(2027, 3, 10).unwrap();
-        t.set_due(Some(Due::Date(last)), true);
+        t.set_due(Some(Due::Date(last)));
         assert_eq!(lines(&t, &["DTSTART"]), ["DTSTART;VALUE=DATE:20270310"]);
     }
 
@@ -597,11 +618,11 @@ mod tests {
     fn a_new_due_day_is_the_day_a_monthly_task_keeps() {
         let mut t = Task::new("Rent");
         let on = |m, d| Some(Due::Date(NaiveDate::from_ymd_opt(2027, m, d).unwrap()));
-        t.set_due(on(1, 31), true);
+        t.set_due(on(1, 31));
         t.repeat = Some(Repeat::every(Freq::Monthly, 1));
         t.complete(Utc::now());
         assert_eq!(t.due, on(2, 28));
-        t.set_due(on(2, 15), true);
+        t.set_due(on(2, 15));
         t.complete(Utc::now());
         assert_eq!(t.due, on(3, 15));
     }
@@ -621,19 +642,19 @@ mod tests {
     fn a_due_replaces_a_duration() {
         let mut t = read("DTSTART:20270308T090000\r\nDURATION:PT1H\r\n");
         assert_eq!(lines(&t, &["DURATION"]), ["DURATION:PT1H"]);
-        t.set_due(Some(Due::DateTime(at(2027, 3, 8, 12))), true);
+        t.set_due(Some(Due::DateTime(at(2027, 3, 8, 12))));
         assert_eq!(lines(&t, &["DURATION", "DUE"]), ["DUE:20270308T120000"]);
     }
 
     #[test]
     fn losing_the_time_drops_an_alert_at_due_time_but_not_one_set_before_it() {
         let mut t = Task::new("a");
-        t.set_due(timed(9), true);
-        t.set_due(day(), true);
+        t.set_due(timed(9));
+        t.set_due(day());
         assert_eq!(t.notify, None);
-        t.set_due(timed(9), true);
+        t.set_due(timed(9));
         t.choose_notify(Some(1440));
-        t.set_due(day(), true);
+        t.set_due(day());
         assert_eq!(t.notify, Some(1440));
     }
 

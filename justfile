@@ -1,5 +1,7 @@
 name := 'cosmic-ext-listastic'
-export APPID := 'io.github.prestonbrown.cosmic_ext_listastic'
+export APPID := 'dev.kuiperbelt.Listastic'
+# The ID up to version 0.1.1, for the hidden entry in res/before.
+old-id := 'io.github.prestonbrown.cosmic_ext_listastic'
 
 rootdir := ''
 prefix := '/usr'
@@ -15,6 +17,8 @@ desktop-dst := base-dir / 'share' / 'applications' / (APPID + '.desktop')
 
 metainfo-src := 'res' / (APPID + '.metainfo.xml')
 metainfo-dst := base-dir / 'share' / 'metainfo' / (APPID + '.metainfo.xml')
+
+old-desktop-dst := base-dir / 'share' / 'applications' / (old-id + '.desktop')
 
 man-src := 'res' / name + '.1'
 man-dst := base-dir / 'share' / 'man' / 'man1' / (name + '.1')
@@ -54,12 +58,13 @@ install:
     install -Dm0755 {{bin-src}} {{bin-dst}}
     install -Dm0644 {{desktop-src}} {{desktop-dst}}
     install -Dm0644 {{metainfo-src}} {{metainfo-dst}}
+    install -Dm0644 {{'res' / 'before' / (old-id + '.desktop')}} {{old-desktop-dst}}
     install -Dm0644 {{man-src}} {{man-dst}}
     install -Dm0644 {{icon-src}} {{icon-dst}}
     install -Dm0644 {{icon-symbolic-src}} {{icon-symbolic-dst}}
 
 uninstall:
-    rm -f {{bin-dst}} {{desktop-dst}} {{metainfo-dst}} {{man-dst}} {{icon-dst}} {{icon-symbolic-dst}}
+    rm -f {{bin-dst}} {{desktop-dst}} {{old-desktop-dst}} {{metainfo-dst}} {{man-dst}} {{icon-dst}} {{icon-symbolic-dst}}
 
 vendor:
     #!/usr/bin/env bash

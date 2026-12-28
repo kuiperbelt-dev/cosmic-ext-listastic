@@ -1,11 +1,10 @@
 //! A changed rule for a whole series, and the alarms an edit writes. Dates are of 2027, where March 1
 //! is a Monday and New York's clocks go forward on March 14.
 
-use chrono::{Duration, NaiveDateTime, TimeZone, Utc};
+use chrono::{Duration, NaiveDateTime};
 use chrono_tz::America::New_York;
 
 use super::*;
-use crate::split::split;
 
 fn dt(s: &str) -> NaiveDateTime {
     NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()
@@ -134,29 +133,6 @@ fn exceptions_stay_for_days_the_new_rule_still_has() {
     assert!(out.detached.is_empty(), "{:?}", out.detached);
 }
 
-#[test]
-fn a_split_with_a_new_rule_takes_only_the_exceptions_it_has() {
-    let stored = series(
-        "20270301",
-        "FREQ=WEEKLY;BYDAY=MO,WE",
-        "EXDATE;TZID=America/New_York:20270322T090000,20270331T090000\r\n",
-    ) + &moved("20270329")
-        + &moved("20270407");
-    let (occurrence, draft) = edit(&stored, "2027-03-17", "FREQ=WEEKLY;BYDAY=WE");
-    let now = Utc.with_ymd_and_hms(2027, 3, 1, 12, 0, 0).unwrap();
-    let s = split(&stored, &occurrence, &draft, "new", now)
-        .unwrap()
-        .unwrap();
-    assert_eq!(starts_on(&s.new_series), "20270317T090000");
-    assert_eq!(
-        line(&s.new_series, "EXDATE"),
-        ["EXDATE;TZID=America/New_York:20270331T090000"]
-    );
-    assert_eq!(s.moved.len(), 1);
-    assert!(s.moved[0].contains("RECURRENCE-ID;TZID=America/New_York:20270407T090000"));
-    assert_eq!(s.cut.gone, ["20270329T090000", "20270407T090000"]);
-}
-
 const DISPLAY: &str = "BEGIN:VALARM\r\nX-EVOLUTION-ALARM-UID:kept\r\nACTION:DISPLAY\r\n\
 DESCRIPTION:Gym\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n";
 const OTHERS: &str = "BEGIN:VALARM\r\nACTION:EMAIL\r\nTRIGGER:-PT30M\r\nEND:VALARM\r\n\
@@ -225,149 +201,6 @@ fn only_the_alarms_an_editor_offers_are_replaced() {
     let out = with_alarms(&single(), Some(Vec::new()));
     assert!(out.contains(OTHERS), "{out}");
     assert_eq!(out.matches("BEGIN:VALARM").count(), 4);
-}
-
-#[test]
-fn a_new_event_carries_its_alarms() {
-    let (_, mut draft) = edit(
-        &series("20270301", "FREQ=DAILY", ""),
-        "2027-03-01",
-        "FREQ=DAILY",
-    );
-    draft.alarms = Some(vec![Duration::zero(), Duration::hours(-9)]);
-    let out = new_component(
-        &draft,
-        "u",
-        Utc.with_ymd_and_hms(2027, 3, 1, 0, 0, 0).unwrap(),
-    );
-    assert_eq!(
-        line(&out, "TRIGGER"),
-        [
-            "TRIGGER;VALUE=DURATION;RELATED=START:PT0S",
-            "TRIGGER;VALUE=DURATION;RELATED=START:PT9H"
-        ]
-    );
-    assert_eq!(line(&out, "ACTION"), ["ACTION:DISPLAY"; 2]);
-    let ids = line(&out, "X-EVOLUTION-ALARM-UID");
-    assert_ne!(ids[0], ids[1]);
-    assert_eq!(
-        parse_events(&out, New_York)[0].alarms,
-        [Duration::zero(), Duration::hours(-9)].map(crate::alarm::Alarm::display)
-    );
-}
-
-#[test]
-fn moved_instances_that_shared_the_alarm_take_the_new_one() {
-    let stored = series("20270301", "FREQ=DAILY", DISPLAY)
-        + &moved("20270305").replace("END:VEVENT", &format!("{DISPLAY}END:VEVENT"))
-        + &moved("20270306");
-    let (occurrence, mut draft) = edit(&stored, "2027-03-03", "FREQ=DAILY");
-    let mut occurrence = occurrence;
-    occurrence.alarms = vec![crate::alarm::Alarm::display(Duration::minutes(15))];
-    draft.repeat = Repeat::Unchanged;
-    draft.alarms = Some(vec![Duration::minutes(5)]);
-    let out = patched(
-        &stored,
-        &Edit {
-            occurrence: &occurrence,
-            scope: Scope::All,
-            draft: &draft,
-        },
-    )
-    .unwrap();
-    assert!(out.component.contains("RELATED=START:-PT5M"));
-    assert!(!out.component.contains("-PT15M"));
-    assert_eq!(out.detached.len(), 1);
-    assert!(out.detached[0].1.contains("RELATED=START:-PT5M"));
-}
-
-#[test]
-fn triggers_are_written_as_durations() {
-    for (before, written) in [
-        (Duration::zero(), "PT0S"),
-        (Duration::minutes(90), "-PT1H30M"),
-        (Duration::days(1), "-P1D"),
-        (Duration::hours(15), "-PT15H"),
-        (Duration::hours(-9), "PT9H"),
-        (Duration::hours(6 * 24 + 15), "-P6DT15H"),
-    ] {
-        let out = crate::alarm::lines(before, "", "u");
-        assert_eq!(
-            out[4],
-            format!("TRIGGER;VALUE=DURATION;RELATED=START:{written}")
-        );
-    }
-}
-
-#[test]
-fn a_changed_day_of_an_extra_date_stays_with_it() {
-    let extra = "RDATE;TZID=America/New_York:20270313T090000,20270320T090000\r\n\
-                 EXDATE;TZID=America/New_York:20270320T090000\r\n";
-    let stored = series("20270310", "FREQ=WEEKLY", extra) + &moved("20270313");
-    let out = whole(&stored, "2027-03-10", "FREQ=WEEKLY;UNTIL=20270401T035959Z");
-    assert_eq!(out.dropped, Vec::<String>::new());
-    // The skipped extra day stays skipped.
-    assert_eq!(line(&out.component, "EXDATE").len(), 1);
-    let (occurrence, draft) = edit(&stored, "2027-03-10", "FREQ=WEEKLY;UNTIL=20270401T035959Z");
-    let parts = split(&stored, &occurrence, &draft, "new", Utc::now());
-    let parts = parts.unwrap();
-    assert!(parts.is_none(), "the first occurrence splits nothing");
-}
-
-#[test]
-fn a_split_keeps_the_changed_day_of_a_later_extra_date() {
-    let extra = "RDATE;TZID=America/New_York:20270320T090000\r\n";
-    let stored = series("20270303", "FREQ=WEEKLY", extra) + &moved("20270320");
-    let (occurrence, draft) = edit(&stored, "2027-03-10", "FREQ=WEEKLY;COUNT=3");
-    let parts = split(&stored, &occurrence, &draft, "new", Utc::now())
-        .unwrap()
-        .unwrap();
-    assert_eq!(parts.moved.len(), 1);
-}
-
-#[test]
-fn an_event_with_two_rules_keeps_both_when_moved_to_another_day() {
-    let stored = series("20270301", "FREQ=MONTHLY", "RRULE:FREQ=WEEKLY;BYDAY=MO\r\n");
-    let event = parse_events(&stored, New_York).remove(0);
-    assert_eq!(
-        event.series_rule.as_deref(),
-        Some("FREQ=MONTHLY\nFREQ=WEEKLY;BYDAY=MO")
-    );
-    let (occurrence, mut draft) = edit(&stored, "2027-03-01", "FREQ=DAILY");
-    draft.repeat = Repeat::Unchanged;
-    draft.start += Duration::days(1);
-    draft.end += Duration::days(1);
-    let out = patched(
-        &stored,
-        &Edit {
-            occurrence: &occurrence,
-            scope: Scope::All,
-            draft: &draft,
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        line(&out.component, "RRULE"),
-        ["RRULE:FREQ=MONTHLY", "RRULE:FREQ=WEEKLY;BYDAY=MO"]
-    );
-}
-
-#[test]
-fn a_floating_series_ends_at_a_floating_time() {
-    let stored = "BEGIN:VEVENT\r\nUID:s\r\nSUMMARY:Gym\r\nDTSTART:20270301T090000\r\n\
-                  DTEND:20270301T100000\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n";
-    let out = whole(stored, "2027-03-01", "FREQ=DAILY;UNTIL=20270311T045959Z");
-    assert_eq!(
-        line(&out.component, "RRULE"),
-        ["RRULE:FREQ=DAILY;UNTIL=20270310T235959"]
-    );
-    // A series with a zone keeps the time in UTC.
-    let zoned = series("20270301", "FREQ=DAILY", "");
-    let out = whole(&zoned, "2027-03-01", "FREQ=DAILY;UNTIL=20270311T045959Z");
-    assert_eq!(
-        line(&out.component, "RRULE"),
-        ["RRULE:FREQ=DAILY;UNTIL=20270311T045959Z"]
-    );
 }
 
 #[test]

@@ -18,8 +18,6 @@ pub enum Kind {
     WithDays,
 }
 
-pub const KINDS: [Kind; 3] = [Kind::Single, Kind::Series, Kind::WithDays];
-
 pub fn stored(kind: Kind) -> Vec<String> {
     match kind {
         Kind::Single => vec![SINGLE.to_string()],

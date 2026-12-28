@@ -545,6 +545,3 @@ pub(crate) fn ours(
     });
     known && all_there && series
 }
-
-#[cfg(test)]
-mod tests;

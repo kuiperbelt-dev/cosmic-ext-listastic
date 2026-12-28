@@ -1,5 +1,7 @@
 //! How the window answers each message.
 
+use super::editing::FocusedId;
+use super::list_order::ListDrag;
 use super::*;
 
 impl App {
@@ -20,13 +22,18 @@ impl App {
         // `on_escape` does not hear of an Escape that a field took or that is pressed while a title is edited.
         if key == Key::Named(keyboard::key::Named::Escape)
             && (captured || self.editing.is_some())
-            && self.menus.close()
+            && self.menus.escape(captured)
         {
             return Task::none();
         }
         // A focused field takes Escape for itself; in the list drawer one press still closes the drawer.
         if captured && self.list_edit.is_some() && key == Key::Named(keyboard::key::Named::Escape) {
             self.list_drawer_close();
+            return Task::none();
+        }
+        // The search box takes Escape for itself and lets go of the keyboard: the text goes with that press.
+        if captured && key == Key::Named(keyboard::key::Named::Escape) && self.searching_alone() {
+            self.search_back();
             return Task::none();
         }
         // Editing a title turns the toolkit's own keys off, and with them its Escape.
@@ -37,7 +44,49 @@ impl App {
         if !captured || key == Key::Named(keyboard::key::Named::Tab) {
             return self.list_key_probe(key, modifiers);
         }
+        // The search box keeps Enter to itself.
+        if key == Key::Named(keyboard::key::Named::Enter) && !self.search.is_empty() {
+            return cosmic::iced::runtime::task::widget(FocusedId(None))
+                .map(|f| cosmic::Action::App(Message::SearchEnter(f)));
+        }
         Task::none()
+    }
+}
+
+impl App {
+    /// A click on `uid` that was meant for the row just checked off or deleted: the second of a double click,
+    /// landing on what moved into its place.
+    fn slid_under_pointer(&self, uid: &str) -> bool {
+        self.clicked_away.as_ref().is_some_and(|(gone, at)| {
+            gone != uid
+                && at.elapsed() < DOUBLE_CLICK
+                && !self
+                    .view_sections()
+                    .0
+                    .iter()
+                    .flat_map(|s| &s.rows)
+                    .any(|r| self.tasks[r.index].uid == *gone)
+        })
+    }
+
+    /// The second click of a double click on the circle of a row that stays in view.
+    fn clicked_twice(&self, uid: &str) -> bool {
+        self.is_leaving(uid)
+            && self
+                .clicked_away
+                .as_ref()
+                .is_some_and(|(last, at)| last == uid && at.elapsed() < DOUBLE_CLICK)
+    }
+
+    /// A search is on, and nothing that could have taken a key stands over or beside it.
+    fn searching_alone(&self) -> bool {
+        (self.search_open || !self.search.is_empty())
+            && self.drawer.is_none()
+            && self.selected.is_none()
+            && self.quick.is_none()
+            && self.section_text.is_none()
+            && self.section_edit.is_none()
+            && self.editing.is_none()
     }
 }
 
@@ -54,7 +103,11 @@ impl App {
         }
         match message {
             Message::Nav(n) => {
+                if self.list_drag.as_ref().is_some_and(|d| d.moved) {
+                    return Task::none();
+                }
                 self.search.clear();
+                self.search_open = false;
                 self.sidebar_open = false;
                 self.section_text = None;
                 self.section_edit = None;
@@ -77,17 +130,23 @@ impl App {
                 let same = self.selected.as_deref() == Some(&uid);
                 self.set_selected(if same { None } else { Some(uid) });
             }
-            Message::Check(uid) => self.check(&uid),
-            Message::Search(s) => self.search = s,
-            Message::SearchClear => self.search.clear(),
-            Message::QuickOpen => return self.menu(MenuAction::NewReminder),
-            Message::QuickAction(a) => {
-                if let Some(c) = self.quick.as_mut() {
-                    c.perform(a);
+            Message::ContextRow(uid) => self.context.row = Some(uid),
+            Message::ContextList(id) => self.context.list = Some(id),
+            Message::ContextOpen(open) => self.context.open = open,
+            Message::Check(uid) => {
+                if !self.slid_under_pointer(&uid) && !self.clicked_twice(&uid) {
+                    self.check(&uid);
+                    self.clicked_away = Some((uid, std::time::Instant::now()));
                 }
             }
+            Message::Search(s) => self.search = s,
+            // The cross of a narrow window's box closes it when there is nothing to clear.
+            Message::SearchClear => self.search_back(),
+            Message::FocusSearch => return widget::text_input::focus(self.search_id.clone()),
+            Message::QuickOpen => return self.menu(MenuAction::NewReminder),
+            Message::QuickAction(a) => self.quick_action(a),
             Message::QuickSubmit => return self.quick_submit(),
-            Message::QuickClose => self.quick = None,
+            Message::QuickClose => self.quick_close(),
             Message::ToggleCompleted => return self.menu(MenuAction::ToggleCompleted),
             Message::Title(s) => {
                 if let Some(uid) = self.selected.clone() {
@@ -144,11 +203,9 @@ impl App {
                 self.apply_date(date);
                 return self.close_picker();
             }
-            Message::Notify(i) => {
+            Message::Notify(minutes) => {
                 if let Some(uid) = self.selected.clone() {
-                    self.edit(&uid, |t| {
-                        t.choose_notify(NOTIFY_MINUTES[i.min(NOTIFY_MINUTES.len() - 1)])
-                    });
+                    self.edit(&uid, |t| t.choose_notify(minutes));
                 }
             }
             Message::Repeat(i) => {
@@ -190,7 +247,15 @@ impl App {
             Message::SubtaskInput(s) => self.subtask_text = s,
             Message::SubtaskAdd => self.add_subtask(),
             Message::DetailClose => self.set_selected(None),
-            Message::Delete => self.delete_selected(),
+            Message::Leave(wait) => self.leave(wait),
+            Message::Delete => {
+                if let Some(uid) = self.selected.clone()
+                    && !self.slid_under_pointer(&uid)
+                {
+                    self.delete_selected();
+                    self.clicked_away = Some((uid, std::time::Instant::now()));
+                }
+            }
             Message::Flush(seq) => {
                 if seq == self.save_seq {
                     self.flush();
@@ -201,13 +266,16 @@ impl App {
             Message::Focused => self.set_clock(eds_calendar::clock::from_env()),
             Message::Tick => {
                 self.now = crate::now();
-                let settings =
-                    self.core.window.show_context && self.drawer == Some(Drawer::Settings);
-                return self.check_alerts_again(settings);
+                let settings = self.drawer == Some(Drawer::Settings);
+                return Task::batch([self.check_alerts_again(settings), self.ask_snoozed()]);
             }
             Message::AlertsStarted(service) => return self.alerts_started(service),
             Message::CloseAlertsLine => self.close_alerts_line(),
-            Message::AlertsChecked(service, running) => self.alerts_checked(service, running),
+            Message::AlertsChecked(service, running) => {
+                self.alerts_checked(service, running);
+                return self.ask_snoozed();
+            }
+            Message::Snoozes(all) => self.snoozed = all.into_iter().collect(),
             Message::AlertsFrom(who) => return self.choose_alerter(who),
             Message::AlerterChosen(chosen) => return self.alerter_chosen(chosen),
             Message::QuitNow => self.end(),
@@ -256,6 +324,7 @@ impl App {
                 {
                     e.default = on;
                 }
+                self.save_list_edit();
             }
             Message::AccountsDialogClose => {
                 self.accounts_missing = false;
@@ -292,9 +361,14 @@ impl App {
             Message::EditDone => self.edit_done(),
             Message::DragStart(uid) => self.drag = Some(editing::Drag::new(uid)),
             Message::DragOver(uid) => self.drag_over(&uid),
-            Message::DragEnd => self.drag_end(),
+            Message::DragEnd => {
+                self.drag_end();
+                self.list_drag_end();
+            }
+            Message::ListPress(id) => self.list_drag = Some(ListDrag { id, moved: false }),
             Message::DragSection(name) => self.drag_into_section(&name),
-            Message::DragList(id) => {
+            Message::DragList(id, slot) => {
+                self.drag_list_to(slot);
                 if let Some(d) = self.drag.as_mut() {
                     d.list = Some(id);
                 }
@@ -307,6 +381,12 @@ impl App {
                 }
             }
             Message::SectionFold(name) => self.section_fold(name),
+            Message::OverdueFold => self.overdue_fold(),
+            Message::SearchEnter(focused) => {
+                if focused.as_ref() == Some(&self.search_id) {
+                    return self.search_first();
+                }
+            }
             Message::SectionEditOpen(name) => return self.section_edit_open(name),
             Message::SectionEditInput(s) => {
                 if let Some(e) = self.section_edit.as_mut() {
@@ -330,28 +410,51 @@ impl App {
                 if let Some(e) = self.list_edit.as_mut() {
                     e.name = s;
                 }
+                self.list_name_seq += 1;
+                let seq = self.list_name_seq;
+                return cosmic::task::future(async move {
+                    tokio::time::sleep(SAVE_AFTER).await;
+                    Message::ListFlush(seq)
+                });
+            }
+            Message::ListFlush(seq) => {
+                if seq == self.list_name_seq {
+                    self.save_list_edit();
+                }
             }
             Message::ListColor(c) => {
                 if let Some(e) = self.list_edit.as_mut() {
                     e.color = Some(c);
                 }
+                self.save_list_edit();
             }
             Message::ListSave => return self.list_save(),
             Message::ListDelete => return self.list_delete(),
             Message::ListUndo(id, n) => {
-                self.toasts.remove(id);
+                self.close_toast(id);
                 return self.list_undo(n);
             }
             Message::ListReopen(id, n) => {
-                self.toasts.remove(id);
+                self.close_toast(id);
                 return self.list_reopen(n);
             }
             Message::Undo(id, n) => {
-                self.toasts.remove(id);
-                self.undo(n);
+                self.close_toast(id);
+                self.undo(Some(n));
             }
             Message::ListDrawerClose => self.list_drawer_close(),
-            Message::CloseToast(id) => self.toasts.remove(id),
+            Message::Restore(id) => self.restore(&id),
+            Message::PurgeAsk(which) => return self.purge_ask(which),
+            Message::Purge => return self.purge(),
+            Message::PurgeKeep => {
+                self.purge_ask = None;
+                return self.dialog_closed();
+            }
+            Message::RepeatYes(n) => self.repeat_yes(n),
+            Message::RepeatOpen(n) => return self.repeat_open(n),
+            Message::RepeatUndo(n) => self.repeat_undo(n),
+            Message::RepeatClose(n) => self.repeat_close(n),
+            Message::CloseToast(id) => self.close_toast(id),
             Message::Surface(a) => self.menus.send(a),
         }
         Task::none()

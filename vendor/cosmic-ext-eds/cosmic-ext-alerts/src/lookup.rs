@@ -6,7 +6,8 @@ use std::ffi::{CString, c_uint, c_void};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::eds::{self, Asker};
+use crate::asker::{self, Asker};
+use crate::eds;
 use crate::ffi::*;
 use crate::log;
 use crate::reminder::{Identity, Reminder};
@@ -250,28 +251,29 @@ fn finish_snooze(
     asker: Option<Asker>,
     on: bool,
 ) {
-    // The app has been told by now, or has given up.
-    let late = asker
-        .as_ref()
-        .is_some_and(|a| a.answer_by <= Instant::now());
     let (mut n, mut gone, mut unknown) = (0, 0, 0);
-    for (s, found) in shown {
-        match found.unchanged(&s.due) {
-            Some((r, component)) if !r.completed && on && !late => {
-                eds::restore(&s, component.0, until);
-                n += 1;
+    let done = asker::step(asker.as_ref(), || {
+        for (s, found) in shown {
+            match found.unchanged(&s.due) {
+                Some((r, component)) if !r.completed && on => {
+                    eds::restore(&s, component.0, until);
+                    n += 1;
+                }
+                None if matches!(found, Found::Unknown) => unknown += 1,
+                _ if !on => unknown += 1,
+                _ => gone += 1,
             }
-            None if matches!(found, Found::Unknown) => unknown += 1,
-            _ if !on || late => unknown += 1,
-            _ => gone += 1,
         }
+        n
+    });
+    if !done {
+        return;
     }
     log(&format!(
         "snoozed {n} that EDS had dropped, {gone} finished or changed, {unknown} not read"
     ));
     if let Some(a) = asker {
-        let n = n + a.elsewhere;
-        let _ = a.reply.try_send((n > 0 || unknown == 0).then_some(n));
+        a.answer(unknown == 0);
     }
 }
 

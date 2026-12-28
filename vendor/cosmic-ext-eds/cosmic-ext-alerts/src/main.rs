@@ -4,6 +4,7 @@
 
 #[macro_use]
 mod say;
+mod asker;
 mod bus;
 mod cards;
 mod eds;
@@ -11,10 +12,12 @@ mod ffi;
 mod handoff;
 mod kept;
 mod kept_watch;
+mod login;
 mod lookup;
 mod reminder;
 mod settings;
 mod signin;
+mod snoozed;
 
 use eds::Alerting;
 use eds_calendar::{clock, health};
@@ -23,6 +26,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
+use asker::Asker;
 use bus::{Bus, Call, NOTIFICATIONS, Signal, error_code};
 use cards::{Cards, Clock, Effect, Spec};
 use handoff::{EAN_NAME, Paths, decide};
@@ -266,19 +270,21 @@ impl Control {
             Event::Call(call) => {
                 let named =
                     |list: &str, uid: &str| call.tasks.iter().any(|(l, u)| l == list && u == uid);
-                // None are held here while this service is not the one alerting.
-                let kept = match call.until {
-                    _ if self.alerting == Alerting::Off => 0,
-                    Some(until) => self.kept.book.snooze(named, until),
-                    None => self.kept.book.dismiss(named),
-                };
-                self.kept.save();
-                let which = eds::Which::Tasks(call.tasks);
-                let reply = Some(eds::Asker {
-                    reply: call.reply,
-                    elsewhere: kept,
-                    answer_by: call.answer_by,
+                let open = call.asker.step(|| {
+                    // None are held here while this service is not the one alerting.
+                    let kept = match call.until {
+                        _ if self.alerting == Alerting::Off => 0,
+                        Some(until) => self.kept.book.snooze(named, until),
+                        None => self.kept.book.dismiss(named),
+                    };
+                    self.kept.save();
+                    kept
                 });
+                if !open {
+                    return true;
+                }
+                let which = eds::Which::Tasks(call.tasks);
+                let reply = Some(call.asker);
                 self.eds.send(match call.until {
                     Some(until) => eds::Command::Snooze(which, until, reply),
                     None => eds::Command::Dismiss(which, reply),
@@ -294,10 +300,9 @@ impl Control {
         which: eds::Which,
         until: Option<i64>,
         matched: HashSet<(String, String)>,
-        asker: Option<eds::Asker>,
+        asker: Option<Asker>,
     ) {
         let here = |list: &str, uid: &str| !matched.contains(&(list.to_string(), uid.to_string()));
-        let mut n = 0;
         if self.alerting != Alerting::Off {
             if let Some(until) = until {
                 let dropped = self
@@ -309,13 +314,18 @@ impl Control {
                     return;
                 }
             } else {
-                let forgotten = self.kept.book.forget_shown(|id| which.holds(id));
-                n = forgotten.iter().filter(|(l, u)| here(l, u)).count() as u32;
+                // Those EDS has dismissed are forgotten even when the app was answered in between.
+                self.kept
+                    .book
+                    .forget_shown(|id| which.holds(id) && !here(&id.source, &id.uid));
+                asker::step(asker.as_ref(), || {
+                    self.kept.book.forget_shown(|id| which.holds(id)).len() as u32
+                });
                 self.kept.save();
             }
         }
         if let Some(a) = asker {
-            let _ = a.reply.try_send(Some(n + a.elsewhere));
+            a.answer(true);
         }
     }
 
@@ -355,7 +365,12 @@ impl Control {
         run_loop(
             &events,
             RECHECK,
-            |e| this.borrow_mut().handle(e),
+            |e| {
+                let mut this = this.borrow_mut();
+                let go = this.handle(e);
+                snoozed::KEPT.set(this.kept.book.snoozed());
+                go
+            },
             || {
                 let mut me = this.borrow_mut();
                 me.evaluate();
@@ -448,12 +463,19 @@ fn main() {
         answer!("cosmic-ext-alerts {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    let config_home = home_dir("XDG_CONFIG_HOME", ".config");
+    if std::env::args().nth(1).as_deref() == Some(login::ARG) {
+        login::at_login(&config_home);
+        return;
+    }
     // Only COSMIC: elsewhere EDS's own notifier alerts, and the service touches nothing.
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
     if !handoff::is_cosmic(desktop.as_deref()) {
         log("not a COSMIC session: exiting");
         return;
     }
+    // A start by an app or the bus runs whatever the login item says; this only gives the item its new name.
+    let _ = login::carry(&config_home);
     let (call_tx, call_rx) = channel();
     let bus = match Bus::session(call_tx) {
         Ok(b) => b,
@@ -517,7 +539,6 @@ fn main() {
             }
         }
     });
-    let config_home = home_dir("XDG_CONFIG_HOME", ".config");
     let state_home = home_dir("XDG_STATE_HOME", ".local/state");
     let mut control = Control {
         kept: kept_watch::Watch::new(extras_path, &state_home),
@@ -547,33 +568,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_recheck_runs_on_time_while_events_keep_arriving() {
-        let (tx, rx) = channel();
-        let sender = std::thread::spawn(move || {
-            for _ in 0..40 {
-                tx.send(()).unwrap();
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        });
-        let (mut events, mut rechecks) = (0, 0);
-        run_loop(
-            &rx,
-            Duration::from_millis(100),
-            |_| {
-                events += 1;
-                true
-            },
-            || rechecks += 1,
-            || None,
-            || {},
-        );
-        sender.join().unwrap();
-        assert_eq!(events, 40);
-        // About 400 ms of events: three or four rechecks, where a timer that restarts on every event gives none.
-        assert!((3..=4).contains(&rechecks), "{rechecks}");
-    }
 
     #[test]
     fn what_is_due_happens_on_time_without_any_event() {

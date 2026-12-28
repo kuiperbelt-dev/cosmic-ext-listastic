@@ -21,6 +21,8 @@ pub fn store(now: NaiveDateTime) -> MemoryStore {
 
     let mut add = |list: &str, title: &str, f: &dyn Fn(&mut Task)| -> String {
         let mut task = Task::new(title);
+        // The same at every start, so a script can name a reminder: `demo-water-the-seedlings`.
+        task.uid = format!("demo-{}", title.to_lowercase().replace(' ', "-"));
         task.list = list.to_string();
         f(&mut task);
         let uid = task.uid.clone();

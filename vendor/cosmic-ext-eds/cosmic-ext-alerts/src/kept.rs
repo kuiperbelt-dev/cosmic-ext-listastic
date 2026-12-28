@@ -24,7 +24,7 @@ use crate::reminder::{Action, Identity, Kind, Reminder};
 pub const ALARM: &str = "cosmic-ext-kept";
 /// How long a reminder shown by EDS is remembered.
 const REMEMBERED: i64 = 30 * 24 * 60 * 60;
-const DAY_MINUTES: u32 = 24 * 60;
+const DAY_MINUTES: i32 = 24 * 60;
 
 /// One reminder a list's tasks ask for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub struct Item {
     pub title: String,
     pub due: Due,
     /// Minutes before the due time.
-    pub notify: u32,
+    pub notify: i32,
 }
 
 /// The reminders of one list, from the texts EDS holds and what is kept here: open tasks with a due date and
@@ -94,12 +94,12 @@ fn moment<Z: TimeZone>(wall: NaiveDateTime, here: &Z) -> Option<i64> {
 
 /// When the alarm fires. A date is due from its first moment. Whole days before are calendar days, at the
 /// same time of day, as the `-P1D` trigger EDS gets for other lists; anything else is elapsed time.
-pub fn trigger<Z: TimeZone>(due: Due, notify: u32, here: &Z) -> Option<i64> {
+pub fn trigger<Z: TimeZone>(due: Due, notify: i32, here: &Z) -> Option<i64> {
     let wall = match due {
         Due::Date(d) => d.and_time(NaiveTime::MIN),
         Due::DateTime(t) => t,
     };
-    if notify.is_multiple_of(DAY_MINUTES) {
+    if notify % DAY_MINUTES == 0 {
         moment(wall - Duration::days(i64::from(notify / DAY_MINUTES)), here)
     } else {
         Some(moment(wall, here)? - i64::from(notify) * 60)
@@ -348,6 +348,14 @@ impl Book {
         }
         self.changed |= n > 0;
         n
+    }
+
+    /// The snoozed reminders, as (list, task, when each returns).
+    pub fn snoozed(&self) -> Vec<(String, String, i64)> {
+        self.held
+            .iter()
+            .filter_map(|((list, uid), h)| Some((list.clone(), uid.clone(), h.snoozed?)))
+            .collect()
     }
 
     /// Forgets the held reminders of the tasks `which` names; returns how many.

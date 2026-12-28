@@ -970,7 +970,17 @@ fn follow(
             refresh(config, lists);
         }
         let broken = now.iter().filter(|a| a.state != State::Fine).count();
-        log.line(&format!("accounts: {}, {broken} not working", now.len()));
+        let codes: Vec<u16> = now
+            .iter()
+            .flat_map(|a| match &a.state {
+                State::Error(said) => crate::trouble::status_codes(said),
+                _ => Vec::new(),
+            })
+            .collect();
+        log.line(&format!(
+            "accounts: {}, {broken} not working, status {codes:?}",
+            now.len()
+        ));
         *sent = Some(now.clone());
         let _ = tx.send_blocking(now);
     };

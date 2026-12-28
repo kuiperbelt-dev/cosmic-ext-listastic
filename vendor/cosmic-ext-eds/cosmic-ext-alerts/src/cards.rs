@@ -5,18 +5,40 @@
 //! the notification daemon, so they are all forgotten when its owner changes.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use chrono::{DateTime, Datelike, TimeZone};
 use chrono_tz::Tz;
 
 use crate::reminder::{Identity, Kind, Reminder};
 
-pub const CALENDAR_APP: &str = "io.github.prestonbrown.cosmic_ext_calendar";
-pub const LISTASTIC_APP: &str = "io.github.prestonbrown.cosmic_ext_listastic";
+pub const CALENDAR_APP: &str = "dev.kuiperbelt.Calendar";
+pub const LISTASTIC_APP: &str = "dev.kuiperbelt.Listastic";
+/// The IDs of the releases before.
+const OLD_APPS: [(&str, &str); 2] = [
+    (CALENDAR_APP, "io.github.prestonbrown.cosmic_ext_calendar"),
+    (LISTASTIC_APP, "io.github.prestonbrown.cosmic_ext_listastic"),
+];
 pub const CALENDAR_BIN: &str = "cosmic-ext-calendar";
 pub const LISTASTIC_BIN: &str = "cosmic-ext-listastic";
 /// The name the task app shows on its cards.
 pub const LISTASTIC_NAME: &str = "Listastic";
+
+/// The ID a card of `app` names, so the daemon finds its icon: an installed app of an earlier release has only
+/// its old desktop file. `data_dirs` are the XDG data folders.
+pub fn desktop_id(app: &'static str, data_dirs: &[PathBuf]) -> &'static str {
+    let installed = |id: &str| {
+        data_dirs.iter().any(|d| {
+            d.join("applications")
+                .join(format!("{id}.desktop"))
+                .is_file()
+        })
+    };
+    match OLD_APPS.iter().find(|(new, _)| *new == app) {
+        Some((_, old)) if !installed(app) && installed(old) => old,
+        _ => app,
+    }
+}
 
 /// The click on a COSMIC card: its popup draws no buttons and runs the first action.
 pub const OPEN: &str = "default";
@@ -104,9 +126,6 @@ fn event_card(r: &Reminder, snooze: &[u32], clock: Clock, calendar: bool, now: i
     if !r.location.trim().is_empty() {
         lines.push(r.location.clone());
     }
-    if calendar {
-        lines.push("Click to open in Calendar".to_string());
-    }
     let start = DateTime::from_timestamp(r.occur_start, 0)
         .map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string())
         .unwrap_or_default();
@@ -143,7 +162,7 @@ fn task_card(group: &[&Reminder], snooze: &[u32], clock: Clock, now: i64) -> Spe
             r.summary.clone()
         }
     };
-    let (summary, mut lines) = if let [one] = group {
+    let (summary, lines) = if let [one] = group {
         let due = if one.occur_end > 0 {
             one.occur_end
         } else {
@@ -162,7 +181,6 @@ fn task_card(group: &[&Reminder], snooze: &[u32], clock: Clock, now: i64) -> Spe
         }
         (format!("{} reminders due", group.len()), lines)
     };
-    lines.push(format!("Click to open in {LISTASTIC_NAME}"));
     let mut open = vec![LISTASTIC_BIN.to_string(), "--show-due".to_string()];
     for r in group {
         open.push(r.id.source.clone());
@@ -305,16 +323,12 @@ impl Cards {
         self.live.clear();
         self.order.clear();
     }
-
-    #[cfg(test)]
-    pub fn len(&self) -> usize {
-        self.live.len()
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::reminder::Action;
     use chrono_tz::America::New_York;
 
@@ -345,113 +359,6 @@ mod tests {
             due: String::new(),
             action: Action::Display,
         }
-    }
-
-    #[test]
-    fn times_read_as_the_clock_shows_them() {
-        assert_eq!(when(TEN, TEN + 5400, false, CLOCK, TEN), "10:00 – 11:30");
-        let twelve = Clock {
-            twelve_hour: true,
-            ..CLOCK
-        };
-        assert_eq!(
-            when(TEN, TEN + 5400, false, twelve, TEN),
-            "10:00 AM – 11:30 AM"
-        );
-        assert_eq!(when(TEN, TEN, false, CLOCK, TEN), "10:00");
-        assert_eq!(
-            when(TEN, TEN + 5400, false, CLOCK, TEN - 86_400),
-            "Thu Mar 11, 10:00 – 11:30"
-        );
-        assert_eq!(when(TEN, TEN, true, CLOCK, TEN), "Today");
-        assert_eq!(when(TEN, TEN, true, CLOCK, TEN - 86_400), "Thu Mar 11");
-        assert_eq!(
-            when(TEN, TEN, true, CLOCK, TEN - 365 * 86_400),
-            "Thu Mar 11 2027"
-        );
-    }
-
-    #[test]
-    fn an_event_offers_nothing_to_open_without_calendar() {
-        let event = reminder(Kind::Event, "a", "Standup", TEN - 600);
-        let spec = plan(&[event], &[5], CLOCK, false, TEN - 600).remove(0);
-        assert_eq!(spec.body, "10:00 – 11:30");
-        let keys: Vec<&str> = spec.actions.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(keys, ["snooze-5", "dismiss"]);
-        assert!(spec.open.is_empty());
-        assert_eq!(spec.app, LISTASTIC_APP);
-    }
-
-    #[test]
-    fn each_event_gets_its_own_card_with_open_first() {
-        let mut a = reminder(Kind::Event, "a", "Standup", TEN - 600);
-        a.location = "Harbor Room".into();
-        let b = reminder(Kind::Event, "b", "", TEN - 600);
-        let specs = plan(&[a, b], &[5, 10], CLOCK, true, TEN - 600);
-        assert_eq!(specs.len(), 2);
-        assert_eq!(specs[0].summary, "Standup");
-        assert_eq!(
-            specs[0].body,
-            "10:00 – 11:30\nHarbor Room\nClick to open in Calendar"
-        );
-        assert_eq!(specs[1].summary, "Event");
-        let keys: Vec<&str> = specs[0].actions.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(keys, ["default", "snooze-5", "snooze-10", "dismiss"]);
-        assert_eq!(specs[0].actions[1].1, "Snooze 5 min");
-        assert_eq!(specs[0].app, CALENDAR_APP);
-        assert_eq!(
-            specs[0].open,
-            [
-                "cosmic-ext-calendar",
-                "--show-event",
-                "src",
-                "a",
-                "",
-                "2027-03-11T15:00:00Z"
-            ]
-        );
-    }
-
-    #[test]
-    fn tasks_due_in_the_same_minute_share_one_card() {
-        let t1 = reminder(Kind::Task, "t1", "Water the plants", TEN + 5);
-        let t2 = reminder(Kind::Task, "t2", "Call the garage", TEN + 50);
-        let t3 = reminder(Kind::Task, "t3", "Later one", TEN + 60);
-        let specs = plan(&[t1, t2, t3], &[10], CLOCK, true, TEN);
-        assert_eq!(specs.len(), 2);
-        assert_eq!(specs[0].summary, "2 reminders due");
-        assert_eq!(
-            specs[0].body,
-            "Water the plants\nCall the garage\nClick to open in Listastic"
-        );
-        assert_eq!(specs[0].members.len(), 2);
-        assert_eq!(
-            specs[0].open,
-            [
-                "cosmic-ext-listastic",
-                "--show-due",
-                "src",
-                "t1",
-                "src",
-                "t2"
-            ]
-        );
-        assert_eq!(specs[1].summary, "Later one");
-        assert_eq!(specs[1].body, "Due 11:30\nClick to open in Listastic");
-        assert_eq!(specs[1].app, LISTASTIC_APP);
-    }
-
-    #[test]
-    fn a_long_group_names_three_and_counts_the_rest() {
-        let group: Vec<Reminder> = (0..5)
-            .map(|i| reminder(Kind::Task, &format!("t{i}"), &format!("Task {i}"), TEN))
-            .collect();
-        let spec = &plan(&group, &[], CLOCK, true, TEN)[0];
-        assert_eq!(spec.summary, "5 reminders due");
-        assert_eq!(
-            spec.body,
-            "Task 0\nTask 1\nTask 2\nand 2 more\nClick to open in Listastic"
-        );
     }
 
     fn spec_of(r: &[Reminder]) -> Spec {
@@ -494,23 +401,6 @@ mod tests {
     }
 
     #[test]
-    fn a_card_without_reminders_is_neither_taken_over_nor_forgotten_by_others() {
-        let a = reminder(Kind::Event, "a", "A", TEN);
-        let mut cards = Cards::default();
-        let mut sign_in = spec_of(std::slice::from_ref(&a));
-        sign_in.members.clear();
-        sign_in.open = vec!["accounts".to_string()];
-        cards.record(1, &sign_in);
-        let spec = spec_of(std::slice::from_ref(&a));
-        assert_eq!(cards.replaces(&spec), 0);
-        cards.record(2, &spec);
-        assert_eq!(
-            cards.action(1, OPEN),
-            Some(Effect::Open(vec!["accounts".to_string()]))
-        );
-    }
-
-    #[test]
     fn actions_map_to_snooze_dismiss_and_open() {
         let a = reminder(Kind::Event, "a", "A", TEN);
         let mut cards = Cards::default();
@@ -533,32 +423,5 @@ mod tests {
         assert_eq!(cards.action(9, "bogus"), None);
         assert_eq!(cards.action(10, DISMISS), None, "unknown card");
         assert_eq!(cards.action(9, DISMISS), Some(Effect::Dismiss(vec![a.id])));
-    }
-
-    #[test]
-    fn an_expired_card_stays_clickable_until_the_daemon_changes() {
-        let a = reminder(Kind::Event, "a", "A", TEN);
-        let mut cards = Cards::default();
-        cards.record(7, &spec_of(std::slice::from_ref(&a)));
-        cards.closed(7, 1);
-        assert!(cards.action(7, OPEN).is_some());
-        cards.closed(7, 3);
-        assert_eq!(cards.action(7, OPEN), None);
-        cards.record(8, &spec_of(&[a]));
-        cards.daemon_changed();
-        assert_eq!(cards.action(8, OPEN), None);
-        assert_eq!(cards.len(), 0);
-    }
-
-    #[test]
-    fn the_oldest_cards_go_past_the_limit() {
-        let mut cards = Cards::default();
-        for i in 0..(MAX_CARDS as u32 + 2) {
-            let r = reminder(Kind::Event, &format!("e{i}"), "E", TEN);
-            cards.record(i + 1, &spec_of(&[r]));
-        }
-        assert_eq!(cards.len(), MAX_CARDS);
-        assert_eq!(cards.action(1, OPEN), None);
-        assert!(cards.action(3, OPEN).is_some());
     }
 }

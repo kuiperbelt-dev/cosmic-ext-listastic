@@ -16,6 +16,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::asker::{self, Asker};
 use crate::ffi::*;
 use crate::log;
 use crate::lookup::{self, Shown};
@@ -82,16 +83,6 @@ impl Which {
             Which::Tasks(tasks) => tasks.iter().any(|(l, u)| l == list && u == uid),
         }
     }
-}
-
-/// An app that waits for the number of matched reminders.
-#[derive(Debug)]
-pub struct Asker {
-    /// Takes the number; none when the reminders could not be read by `answer_by`.
-    pub reply: async_channel::Sender<Option<u32>>,
-    /// How many matched so far, outside EDS or in it.
-    pub elsewhere: u32,
-    pub answer_by: Instant,
 }
 
 /// What this thread reports.
@@ -250,45 +241,51 @@ unsafe extern "C" fn drain_cb(_: *mut c_void) -> gboolean {
 
 /// Holds a snooze or dismiss while the watcher has not read its lists; carries out everything else.
 fn run_command(cmd: Command) {
-    let asker = match &cmd {
-        Command::Snooze(which, _, asker) | Command::Dismiss(which, asker) if !which.is_empty() => {
-            asker
-        }
-        _ => return carry_out(cmd),
+    let can_wait = match &cmd {
+        Command::Snooze(which, ..) | Command::Dismiss(which, _) => !which.is_empty(),
+        _ => false,
     };
-    if with_state(|s| s.ready).unwrap_or(true) {
+    if !can_wait || with_state(|s| s.ready).unwrap_or(true) {
         return carry_out(cmd);
     }
-    if let Some(a) = asker {
-        let wait = a.answer_by.saturating_duration_since(Instant::now());
-        // One more, so that the time has passed when the callback compares it.
-        let ms = c_uint::try_from(wait.as_millis() + 1).unwrap_or(c_uint::MAX);
-        // SAFETY: called on the GLib thread; the callback takes no data.
-        unsafe { g_timeout_add(ms, expire_cb, std::ptr::null_mut()) };
-    }
     log("a snooze or dismiss waits for the reminders to be read");
-    with_state(|s| s.held.push(cmd));
+    with_state(|s| {
+        // Those of apps that were refused in the meantime.
+        s.held.retain(|c| match c {
+            Command::Snooze(_, _, Some(a)) | Command::Dismiss(_, Some(a)) => a.waits(),
+            _ => true,
+        });
+        s.held.push(cmd);
+    });
 }
 
-/// Tells the apps whose time is up that their call was not carried out.
-unsafe extern "C" fn expire_cb(_: *mut c_void) -> gboolean {
-    let now = Instant::now();
-    let expired = with_state(|s| {
-        s.held
-            .extract_if(.., |c| match c {
-                Command::Snooze(_, _, Some(a)) | Command::Dismiss(_, Some(a)) => a.answer_by <= now,
-                _ => false,
-            })
-            .collect::<Vec<_>>()
-    });
-    for cmd in expired.unwrap_or_default() {
-        if let Command::Snooze(_, _, Some(a)) | Command::Dismiss(_, Some(a)) = cmd {
-            log("a snooze or dismiss was given up: the reminders are not read");
-            // What matched elsewhere has been carried out.
-            let _ = a.reply.try_send((a.elsewhere > 0).then_some(a.elsewhere));
+/// What the watcher holds has changed. Read afterwards: the signal can come from within one of our own calls.
+unsafe extern "C" fn changed_cb(_watcher: *mut c_void, _: *mut c_void) {
+    // SAFETY: the callback takes no data and removes itself.
+    unsafe { g_idle_add(publish_cb, std::ptr::null_mut()) };
+}
+
+unsafe extern "C" fn publish_cb(_: *mut c_void) -> gboolean {
+    publish_snoozed();
+    0
+}
+
+/// Puts the snoozed tasks EDS times on the board; none while there is no watcher.
+fn publish_snoozed() {
+    let w = with_state(|s| s.watcher).unwrap_or(std::ptr::null_mut());
+    let mut snoozed = Vec::new();
+    if !w.is_null() {
+        // SAFETY: the watcher is live, and the list is freed by `each_reminder`.
+        unsafe {
+            each_reminder(e_reminder_watcher_dup_snoozed(w), |_, r| {
+                if r.kind == Kind::Task {
+                    // A snoozed reminder's trigger is when it returns.
+                    snoozed.push((r.id.source, r.id.uid, r.trigger));
+                }
+            });
         }
     }
-    0
+    crate::snoozed::IN_EDS.set(snoozed);
 }
 
 /// The watcher has read its lists.
@@ -300,6 +297,7 @@ unsafe extern "C" fn ready_cb(_: *mut c_void) -> gboolean {
 
 /// Carries out what was held, and from here on everything at once.
 fn release() {
+    publish_snoozed();
     let held = with_state(|s| {
         s.ready = true;
         std::mem::take(&mut s.held)
@@ -311,16 +309,33 @@ fn release() {
 
 fn carry_out(cmd: Command) {
     match cmd {
-        Command::Enable(alerting) => enable(alerting),
+        Command::Enable(alerting) => {
+            enable(alerting);
+            publish_snoozed();
+        }
         Command::Snooze(which, until, asker) => {
-            let (n, matched) = snooze_matching(&which, until);
-            log(&format!("snoozed {n} until +{}s", until - now()));
-            carried(which, Some(until), n, matched, asker);
+            let mut matched = HashSet::new();
+            let done = asker::step(asker.as_ref(), || {
+                let n;
+                (n, matched) = snooze_matching(&which, until);
+                log(&format!("snoozed {n} until +{}s", until - now()));
+                n
+            });
+            if done {
+                carried(which, Some(until), matched, asker);
+            }
         }
         Command::Dismiss(which, asker) => {
-            let (n, matched) = dismiss_matching(&which);
-            log(&format!("dismissed {n}"));
-            carried(which, None, n, matched, asker);
+            let mut matched = HashSet::new();
+            let done = asker::step(asker.as_ref(), || {
+                let n;
+                (n, matched) = dismiss_matching(&which);
+                log(&format!("dismissed {n}"));
+                n
+            });
+            if done {
+                carried(which, None, matched, asker);
+            }
         }
         Command::Restore(shown, until, asker) => lookup::snooze(shown, until, asker),
         Command::Due(reminders) => {
@@ -342,13 +357,9 @@ fn carry_out(cmd: Command) {
 fn carried(
     which: Which,
     until: Option<i64>,
-    n: u32,
     matched: HashSet<(String, String)>,
-    mut asker: Option<Asker>,
+    asker: Option<Asker>,
 ) {
-    if let Some(a) = &mut asker {
-        a.elsewhere += n;
-    }
     report(Report::Carried {
         which,
         until,
@@ -409,6 +420,18 @@ fn enable(alerting: Alerting) {
                     unsafe extern "C" fn(*mut c_void, *const GSList, gboolean, *mut c_void),
                     GCallback,
                 >(handler),
+                std::ptr::null_mut(),
+                None,
+                0,
+            );
+            let changed = CString::new("changed").unwrap();
+            let handler: unsafe extern "C" fn(*mut c_void, *mut c_void) = changed_cb;
+            g_signal_connect_data(
+                s.watcher.cast(),
+                changed.as_ptr(),
+                std::mem::transmute::<unsafe extern "C" fn(*mut c_void, *mut c_void), GCallback>(
+                    handler,
+                ),
                 std::ptr::null_mut(),
                 None,
                 0,

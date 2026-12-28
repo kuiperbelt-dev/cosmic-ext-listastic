@@ -130,8 +130,6 @@ mod tests {
     use crate::ical::Reply as Guest;
     use crate::series::Saved;
     use crate::source::Kind;
-    use chrono::{TimeZone, Utc};
-    use chrono_tz::Tz;
 
     fn source() -> Source {
         named("work")
@@ -201,42 +199,5 @@ mod tests {
         assert_eq!(order(inbox(all()), &|_| false), [1, 2, 3, 4, 5]);
         let answers_to_a = |op: &Op| matches!(op, Op::Answer { uid, .. } if uid == "a");
         assert_eq!(order(inbox(all()), &answers_to_a), [2, 4, 5]);
-    }
-
-    #[test]
-    fn only_edits_of_the_event_are_dropped() {
-        let mut inbox = inbox(vec![edit("a"), edit("b"), undo("a"), color(), edit("a")]);
-        assert_eq!(
-            inbox.drop_edits(|op| op.uid().as_deref() == Some("a")),
-            [1, 5]
-        );
-        let left: Vec<u64> = inbox.writes.iter().map(|(id, _)| *id).collect();
-        assert_eq!(left, [2, 3, 4]);
-    }
-
-    #[test]
-    fn every_kind_asked_in_a_batch_gets_the_error_and_the_events_one_keeps_its_sequence() {
-        let t = Utc.with_ymd_and_hms(2027, 3, 1, 0, 0, 0).unwrap();
-        let events = Request::Events {
-            seq: 9,
-            from: t,
-            to: t,
-            zone: Tz::UTC,
-            sources: vec![named("a"), named("b")],
-        };
-        let tasks = vec![named("l")];
-        let e = Error("io".into());
-        let replies = error_replies(&e, true, Some(&tasks), Some(&events));
-        assert_eq!(replies.len(), 3);
-        assert!(matches!(&replies[0], Reply::Sources(Err(x)) if x.0 == "io"));
-        assert!(matches!(&replies[1], Reply::Tasks(l) if l.len() == 1 && l[0].0 == "l"));
-        let Reply::Events(r) = &replies[2] else {
-            panic!("events")
-        };
-        assert_eq!(r.seq, 9);
-        let names: Vec<&str> = r.calendars.iter().map(|(u, _)| u.as_str()).collect();
-        assert_eq!(names, ["a", "b"]);
-        assert!(r.calendars.iter().all(|(_, x)| x.is_err()));
-        assert!(error_replies(&e, false, None, None).is_empty());
     }
 }

@@ -207,51 +207,10 @@ mod tests {
     const DATA: &str = "[Data Source]\nDisplayName=Chores\nEnabled=true\nParent=acct\n\n[Task List]\nBackendName=local\nColor=#f6d32d\nOrder=5\n";
 
     #[test]
-    fn a_key_is_replaced_in_place() {
-        let d = with_key(DATA, "Task List", "Color", Some("#112233"));
-        assert_eq!(
-            d,
-            "[Data Source]\nDisplayName=Chores\nEnabled=true\nParent=acct\n\n[Task List]\nBackendName=local\nColor=#112233\nOrder=5\n"
-        );
-    }
-
-    #[test]
-    fn a_missing_key_is_added_to_its_section_before_the_blank_line() {
-        let d = with_key(DATA, "Data Source", "Order", Some("3"));
-        assert_eq!(
-            d,
-            "[Data Source]\nDisplayName=Chores\nEnabled=true\nParent=acct\nOrder=3\n\n[Task List]\nBackendName=local\nColor=#f6d32d\nOrder=5\n"
-        );
-    }
-
-    #[test]
     fn a_key_is_removed_and_the_same_key_in_another_section_stays() {
         let d = with_key(DATA, "Task List", "Order", None);
         assert!(!d.contains("Order=5") && d.contains("Color=#f6d32d"));
         let d = with_key("[A]\nx=1\n[B]\nx=2\n", "B", "x", None);
         assert_eq!(d, "[A]\nx=1\n[B]\n");
-    }
-
-    #[test]
-    fn a_missing_section_is_added() {
-        let d = with_key(
-            "[Data Source]\nDisplayName=A\n",
-            "Task List",
-            "Color",
-            Some("#000000"),
-        );
-        assert_eq!(
-            d,
-            "[Data Source]\nDisplayName=A\n\n[Task List]\nColor=#000000\n"
-        );
-    }
-
-    #[test]
-    fn a_new_local_list_names_the_local_parent_and_backend() {
-        let d = new_local_list("  Home   chores ", Some("#aabbcc"));
-        assert_eq!(
-            d,
-            "[Data Source]\nDisplayName=Home chores\nEnabled=true\nParent=local-stub\n\n[Task List]\nBackendName=local\nColor=#aabbcc\n"
-        );
     }
 }

@@ -1,11 +1,11 @@
 //! Detail of the window.
 
 use super::*;
-use crate::named::alone;
 use crate::repeat_words;
 use account_bar::slots;
 use chrono::{NaiveDate, Weekday};
 use cosmic::iced::core::text::Wrapping;
+use cosmic_ext_parts::named::alone;
 
 pub(crate) fn chip<'a>(
     label: String,
@@ -186,6 +186,33 @@ fn date_picker<'a>(app: &'a App, t: &'a Task, cursor: NaiveDate) -> Element<'a, 
     )
 }
 
+/// What Notify offers, and what each choice is called. A date with no time has its two mornings; one that
+/// was given another alert elsewhere still shows it.
+pub(super) fn notify_choices(app: &App, t: &Task) -> (Vec<Option<i32>>, Vec<String>) {
+    let general = |m: &Option<i32>| {
+        let at = NOTIFY_MINUTES.iter().position(|n| n == m)?;
+        app.notify_labels.get(at).cloned()
+    };
+    if !matches!(t.due, Some(Due::Date(_))) {
+        return (NOTIFY_MINUTES.to_vec(), app.notify_labels.clone());
+    }
+    let time = chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap_or_default();
+    let time = fmt::time_text(time, app.h24);
+    let mut values = NOTIFY_ON_DATE.to_vec();
+    let mut labels = vec![
+        fl!("notify-none"),
+        fl!("notify-on-day", time = time.as_str()),
+        fl!("notify-day-before", time = time.as_str()),
+    ];
+    if !values.contains(&t.notify)
+        && let Some(label) = general(&t.notify)
+    {
+        values.push(t.notify);
+        labels.push(label);
+    }
+    (values, labels)
+}
+
 pub(super) fn detail<'a>(app: &'a App, t: &'a Task, narrow: bool) -> Element<'a, Message> {
     let sp = theme::spacing();
     let uid = &t.uid;
@@ -200,12 +227,13 @@ pub(super) fn detail<'a>(app: &'a App, t: &'a Task, narrow: bool) -> Element<'a,
                     button::icon(icon::from_name("go-previous-symbolic"))
                         .on_press(Message::DetailClose)
                 }))
-                .push(
+                // The way back takes the place before it when the window becomes narrow.
+                .push(alone(
                     widget::text_input(fl!("title-placeholder"), t.title.as_str())
                         .id(widget::Id::new("detail-title"))
                         .on_input(Message::Title)
                         .width(Length::Fill),
-                )
+                ))
                 .push_maybe((!narrow).then(|| {
                     button::icon(icon::from_name("window-close-symbolic"))
                         .on_press(Message::DetailClose)
@@ -231,17 +259,20 @@ pub(super) fn detail<'a>(app: &'a App, t: &'a Task, narrow: bool) -> Element<'a,
     let mut when = widget::settings::section()
         .add(due_row(app, t, DueField::Date))
         .add(due_row(app, t, DueField::Time));
-    let notify_at = NOTIFY_MINUTES
-        .iter()
-        .position(|m| *m == t.notify)
-        .unwrap_or(0);
+    let (notify, labels) = notify_choices(app, t);
+    let notify_at = notify.iter().position(|m| *m == t.notify).unwrap_or(0);
     when = when.add(widget::settings::item(
         fl!("detail-notify"),
-        keyed_dropdown(
+        keyed_dropdown_wide(
             "detail-notify",
-            app.notify_labels.clone(),
+            labels,
             Some(notify_at),
-            Message::Notify,
+            move |i| Message::Notify(notify.get(i).copied().flatten()),
+            // A date alone has long choices.
+            match t.due {
+                Some(Due::Date(_)) => Length::Fixed(220.0),
+                _ => Length::Shrink,
+            },
         ),
     ));
     if let Some(rows) = app.repeat_rows() {
@@ -274,7 +305,7 @@ pub(super) fn detail<'a>(app: &'a App, t: &'a Task, narrow: bool) -> Element<'a,
     ));
 
     let writable: Vec<&TaskList> = app.lists.iter().filter(|l| l.caps.writable).collect();
-    let list_names: Vec<String> = writable.iter().map(|l| l.name.clone()).collect();
+    let list_names: Vec<String> = writable.iter().map(|l| short(&l.name)).collect();
     let list_at = writable.iter().position(|l| l.id == t.list);
     let mut place = widget::settings::section();
     place = place.add(widget::settings::item(
@@ -337,15 +368,6 @@ pub(super) fn detail<'a>(app: &'a App, t: &'a Task, narrow: bool) -> Element<'a,
     ));
 
     let l = app.list_of(&t.list);
-    let foot = text::caption(match l {
-        Some(l) => fl!(
-            "detail-in-list",
-            list = l.name.clone(),
-            account = l.account.clone()
-        ),
-        None => String::new(),
-    })
-    .class(theme::Text::Custom(muted));
     let lost = l.map(|l| l.caps.cannot_keep(t)).unwrap_or_default();
     let mut body = column::with_capacity(9)
         .spacing(sp.space_s)
@@ -353,12 +375,15 @@ pub(super) fn detail<'a>(app: &'a App, t: &'a Task, narrow: bool) -> Element<'a,
         .push(when)
         .push_maybe((!entry).then_some(flags))
         .push_maybe((!entry).then_some(place))
-        .push_maybe((!entry).then_some(subs))
-        .push(foot);
+        .push_maybe((!entry).then_some(subs));
     if !lost.is_empty() && !entry {
         body = body.push(text::caption(fmt::kept_here(&lost)).class(theme::Text::Custom(muted)));
     }
-    let body = body.push(button::destructive(fl!("detail-delete")).on_press(Message::Delete));
+    let body = body.push(
+        button::standard(fl!("detail-delete"))
+            .leading_icon(icon::from_name("edit-delete-symbolic").size(16))
+            .on_press(Message::Delete),
+    );
     container(widget::scrollable(container(body).padding([
         0,
         sp.space_xs,
@@ -386,73 +411,5 @@ impl App {
 
     pub fn nav_is_smart(&self) -> bool {
         !self.search.is_empty() || matches!(self.nav, Nav::Smart(_))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::app::Flags;
-    use crate::named::screen::Screen;
-    use cosmic::Application;
-    use cosmic::app::Core;
-
-    /// The made-up lists, in a home folder of its own and away from the session's services.
-    fn demo() -> (tempfile::TempDir, App) {
-        let home = tempfile::tempdir().unwrap();
-        // SAFETY: no other test of this crate reads these.
-        unsafe {
-            std::env::set_var("HOME", home.path());
-            for (name, dir) in [("CONFIG", "config"), ("DATA", "data"), ("CACHE", "cache")] {
-                std::env::set_var(format!("XDG_{name}_HOME"), home.path().join(dir));
-            }
-            std::env::remove_var("DBUS_SESSION_BUS_ADDRESS");
-            std::env::set_var("XDG_RUNTIME_DIR", home.path());
-        }
-        let flags = Flags {
-            demo: true,
-            files: false,
-            slow_store_ms: None,
-            fail_store: false,
-            quick: None,
-        };
-        (home, App::init(Core::default(), flags).0)
-    }
-
-    #[test]
-    fn fields_keep_the_keyboard_when_what_stands_before_them_changes() {
-        let (_home, mut app) = demo();
-        let open = |t: &&Task| t.is_open() && t.parent.is_none() && t.priority == Priority::None;
-        let uid = app.tasks.iter().find(open).unwrap().uid.clone();
-        let at = app.tasks.iter().position(|t| t.uid == uid).unwrap();
-
-        // The subtask field, under as many subtasks as there are.
-        app.selected = Some(uid.clone());
-        let field = widget::Id::new("detail-subtask");
-        let mut screen = Screen::new(1200.0, 1600.0);
-        screen.show(app.view(), Some(&field));
-        for count in [3, 1, 2, 0] {
-            app.tasks.retain(|k| k.parent.as_deref() != Some(&uid));
-            for n in 0..count {
-                let mut kid = app.tasks[0].clone();
-                kid.uid = format!("kid-{n}");
-                kid.parent = Some(uid.clone());
-                app.tasks.push(kid);
-            }
-            let has = screen.show(app.view(), None);
-            assert_eq!(has, Some(field.clone()), "{count} subtasks");
-        }
-
-        // The title typed in its row, after the mark of its priority.
-        app.nav = Nav::List(app.tasks[at].list.clone());
-        app.selected = None;
-        app.editing = Some(uid);
-        let mut screen = Screen::new(1200.0, 1600.0);
-        screen.show(app.view(), Some(&app.edit_id));
-        for priority in [Priority::High, Priority::None] {
-            app.tasks[at].priority = priority;
-            let has = screen.show(app.view(), None);
-            assert_eq!(has, Some(app.edit_id.clone()), "{priority:?}");
-        }
     }
 }

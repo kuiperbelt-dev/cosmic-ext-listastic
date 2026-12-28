@@ -45,15 +45,18 @@ echo "--- files"
 dpkg -L $packages | grep . | sort > /tmp/files
 dpkg-query -W -f="\${Conffiles}\n" $packages | awk "NF {print \$1}" > /tmp/conffiles
 echo "conffiles: $(tr "\n" " " < /tmp/conffiles)"
-id=io.github.prestonbrown.cosmic_ext_listastic
+id=dev.kuiperbelt.Listastic
+old=io.github.prestonbrown.cosmic_ext_listastic
 for f in /usr/bin/cosmic-ext-listastic /usr/bin/cosmic-ext-alerts \
     /usr/share/applications/$id.desktop \
     /usr/share/icons/hicolor/scalable/apps/$id.svg \
     /usr/share/icons/hicolor/symbolic/apps/$id-symbolic.svg \
     /usr/share/metainfo/$id.metainfo.xml \
     /usr/lib/systemd/user/cosmic-ext-alerts.service \
+    /usr/share/applications/$old.desktop \
+    /usr/share/dbus-1/services/dev.kuiperbelt.Alerts.service \
     /usr/share/dbus-1/services/io.github.prestonbrown.cosmic_ext_alerts.service \
-    /etc/xdg/autostart/io.github.prestonbrown.cosmic_ext_alerts.desktop \
+    /etc/xdg/autostart/dev.kuiperbelt.Alerts.desktop \
     /usr/share/doc/cosmic-ext-listastic/copyright \
     /usr/share/doc/cosmic-ext-alerts/copyright; do
     test -e "$f" || { echo "missing $f"; exit 1; }

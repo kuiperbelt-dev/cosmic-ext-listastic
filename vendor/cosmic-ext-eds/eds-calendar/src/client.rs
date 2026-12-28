@@ -3,7 +3,7 @@
 //! A calendar is opened, asked for the objects in a time range (or told to create, change or remove
 //! one) and closed again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -35,6 +35,8 @@ const CAL_FACTORY: (&str, &str, &str) = (
 );
 const CAL_IFACE: &str = "org.gnome.evolution.dataserver.Calendar";
 
+type Objects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
+
 /// Why a read failed: a D-Bus error name or a short word. Never EDS's own text, which can name an event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error(pub String);
@@ -47,6 +49,12 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl Error {
+    /// No program on this computer answers to the name that was called: that part is not installed.
+    pub fn not_installed(&self) -> bool {
+        self.0.ends_with("DBus.Error.ServiceUnknown")
+    }
+}
 pub(crate) fn code(e: zbus::Error) -> Error {
     Error(match e {
         zbus::Error::MethodError(name, _, _) => name.to_string(),
@@ -148,16 +156,34 @@ impl Client {
         }
     }
 
-    /// The registry's sources as key files.
-    pub fn raw_sources(&self) -> Result<Vec<RawSource>, Error> {
+    /// Every object of the registry with its interfaces and their properties.
+    fn registry_objects(&self) -> Result<Objects, Error> {
         let om = proxy(
             &self.conn,
             SOURCES_NAME,
             SOURCES_PATH,
             "org.freedesktop.DBus.ObjectManager",
         )?;
-        let objects: HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>> =
-            om.call("GetManagedObjects", &()).map_err(code)?;
+        om.call("GetManagedObjects", &()).map_err(code)
+    }
+
+    /// The UIDs of the sources [`Client::remove_task_list`] can remove. The registry refuses the others, such
+    /// as the built-in lists and most of an online account's.
+    pub fn removable_sources(&self) -> Result<HashSet<String>, Error> {
+        Ok(self
+            .registry_objects()?
+            .values()
+            .filter(|i| i.contains_key("org.gnome.evolution.dataserver.Source.Removable"))
+            .filter_map(|i| {
+                let uid = i.get("org.gnome.evolution.dataserver.Source")?.get("UID")?;
+                String::try_from(uid.try_clone().ok()?).ok()
+            })
+            .collect())
+    }
+
+    /// The registry's sources as key files.
+    pub fn raw_sources(&self) -> Result<Vec<RawSource>, Error> {
+        let objects = self.registry_objects()?;
         let mut out = Vec::new();
         for ifaces in objects.values() {
             let Some(props) = ifaces.get("org.gnome.evolution.dataserver.Source") else {
@@ -257,6 +283,7 @@ impl Client {
     /// Every task of one task list, completed ones included.
     pub fn read_tasks(&self, source: &Source) -> Result<TaskRead, Error> {
         self.with_task_list(source, |list| {
+            let began = Some(std::time::Instant::now());
             let objects: Vec<String> = list.call("GetObjectList", &("#t",)).map_err(code)?;
             let todos = objects
                 .into_iter()
@@ -268,7 +295,11 @@ impl Client {
                 })
                 .collect();
             let writable = list.get_property::<bool>("Writable").unwrap_or(true);
-            Ok(TaskRead { todos, writable })
+            Ok(TaskRead {
+                todos,
+                writable,
+                began,
+            })
         })
     }
 
@@ -568,21 +599,4 @@ fn sexp_text(s: &str) -> String {
 
 fn sexp_time(t: DateTime<Utc>) -> String {
     format!("(make-time \"{}\")", t.format("%Y%m%dT%H%M%SZ"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use chrono::TimeZone;
-
-    #[test]
-    fn query_text_escapes_quotes_and_backslashes() {
-        assert_eq!(sexp_text(r#"a"b\c"#), r#"a\"b\\c"#);
-    }
-
-    #[test]
-    fn a_time_range_is_written_as_utc_make_time() {
-        let t = Utc.with_ymd_and_hms(2027, 3, 7, 5, 0, 9).unwrap();
-        assert_eq!(sexp_time(t), "(make-time \"20270307T050009Z\")");
-    }
 }

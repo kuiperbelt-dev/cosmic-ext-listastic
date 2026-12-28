@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar Alerts
+Comment=Shows calendar and task alarms as notifications
+Exec=cosmic-ext-alerts at-login
+NoDisplay=true
+OnlyShowIn=COSMIC;

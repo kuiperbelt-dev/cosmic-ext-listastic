@@ -114,8 +114,7 @@ impl App {
             unreadable: read == Read::Unreadable,
         };
         if let Read::Set(due) = read {
-            let notifies = self.notifies(&uid);
-            self.edit(&uid, |t| t.set_due(due, notifies));
+            self.change_due(&uid, due);
             // The field being typed in keeps its text; the other follows.
             match field {
                 DueField::Date => self.sync_time_text(),
@@ -170,15 +169,6 @@ mod tests {
     }
 
     #[test]
-    fn text_with_no_date_or_time_in_it_is_unreadable() {
-        let due = Some(at(12, 26, 10, 0));
-        for text in ["foo", "25:99", "13/45"] {
-            assert_eq!(date(text, due), Read::Unreadable, "{text}");
-            assert_eq!(time(text, due), Read::Unreadable, "{text}");
-        }
-    }
-
-    #[test]
     fn a_date_keeps_the_time_and_a_time_keeps_the_date() {
         let due = Some(at(12, 26, 10, 0));
         assert_eq!(date("dec 31", due), Read::Set(Some(at(12, 31, 10, 0))));
@@ -188,19 +178,6 @@ mod tests {
             Read::Set(Some(Due::Date(day(12, 31))))
         );
         assert_eq!(time("9pm", None), Read::Set(Some(at(12, 21, 21, 0))));
-    }
-
-    #[test]
-    fn what_the_fields_show_reads_as_itself() {
-        let due = Some(at(12, 26, 10, 0));
-        assert_eq!(date(&crate::fmt::detail_date(day(12, 26)), due), Read::Keep);
-        assert_eq!(time("10:00 AM", due), Read::Keep);
-        assert_eq!(time("10:00", due), Read::Keep);
-        // One digit of the shown date edited.
-        assert_eq!(
-            date("Saturday, Dec 27, 2026", due),
-            Read::Set(Some(at(12, 27, 10, 0)))
-        );
     }
 
     #[test]

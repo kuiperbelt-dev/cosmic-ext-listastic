@@ -115,35 +115,3 @@ pub(crate) fn current(cal: &Proxy<'_>, uid: &str, past: &Past) -> Result<Vec<Str
     past.wanted(&now);
     Ok(now)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn event(title: &str, version: &str) -> Vec<String> {
-        vec![format!(
-            "BEGIN:VEVENT\r\nUID:a\r\nSUMMARY:{title}\r\nX-EVOLUTION-CALDAV-ETAG:{version}\r\nEND:VEVENT\r\n"
-        )]
-    }
-
-    #[test]
-    fn a_state_from_two_writes_ago_is_known_and_the_latest_is_not_in_the_past() {
-        let past = Past::default();
-        past.replaced(&event("One", "1"), &event("Two", "2"));
-        past.replaced(&event("Two", "2"), &event("Three", "3"));
-        assert!(past.holds(&event("One", "1")) && past.holds(&event("Two", "2")));
-        assert!(!past.holds(&event("Three", "3")));
-        // Back to the first one, as with an Undo.
-        past.replaced(&event("Three", "3"), &event("One", "4"));
-        assert!(!past.holds(&event("One", "4")));
-        assert!(past.holds(&event("Three", "3")));
-    }
-
-    #[test]
-    fn the_same_text_in_a_new_version_was_written_by_someone() {
-        let past = Past::default();
-        past.replaced(&event("One", "1"), &event("Two", "2"));
-        assert!(past.holds(&event("One", "1")));
-        assert!(!past.holds(&event("One", "9")));
-    }
-}

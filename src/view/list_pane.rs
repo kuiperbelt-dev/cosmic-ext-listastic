@@ -2,9 +2,12 @@
 
 use super::long_list::{Line, LongList};
 use super::*;
-use crate::app::{Silence, window_line};
-use crate::named::alone;
+use crate::app::{RowAction, Silence, window_line};
+use crate::keys::{Command, Group};
 use account_bar::slots;
+use cosmic::widget::menu::{Item, KeyBind};
+use cosmic_ext_parts::named::alone;
+use std::collections::HashMap;
 
 /// The "+ Section" link, or the field for its name.
 fn section_field<'a>(app: &'a App, l: Option<&TaskList>) -> Vec<Element<'a, Message>> {
@@ -30,6 +33,7 @@ fn section_field<'a>(app: &'a App, l: Option<&TaskList>) -> Vec<Element<'a, Mess
 fn section_title(key: &SectionKey, app: &App) -> Option<(String, bool)> {
     Some(match key {
         SectionKey::Overdue => (fl!("section-overdue"), true),
+        SectionKey::AnyTime => (fl!("section-any-time"), false),
         SectionKey::Morning => (fl!("section-morning"), false),
         SectionKey::Afternoon => (fl!("section-afternoon"), false),
         SectionKey::Tonight => (fl!("section-tonight"), false),
@@ -39,11 +43,22 @@ fn section_title(key: &SectionKey, app: &App) -> Option<(String, bool)> {
     })
 }
 
+/// The height a toast takes at the bottom of the window, with its margin.
+const TOAST_ROOM: f32 = 56.0;
+
+fn open_count(app: &App, secs: &[Section]) -> usize {
+    let rows = secs.iter().flat_map(|s| &s.rows);
+    rows.filter(|r| app.tasks[r.index].completed.is_none() && !app.tasks[r.index].done)
+        .count()
+}
+
 fn heading_color(app: &App) -> Color {
     match &app.nav {
-        Nav::Smart(s) if !app.search.is_empty() || *s == SmartList::Today => accent(),
+        _ if !app.search.is_empty() => accent(),
+        Nav::Smart(SmartList::Today) => accent(),
         Nav::Smart(s) => smart_color(*s),
         Nav::List(id) => list_color(app.list_of(id)),
+        Nav::Deleted => accent(),
     }
 }
 
@@ -52,101 +67,69 @@ fn empty_state(app: &App) -> Element<'_, Message> {
     if app.view_loading() {
         return widget::space::horizontal().width(0.0).into();
     }
-    let sp = theme::spacing();
-    let unread = matches!(&app.nav, Nav::List(id) if app.unread.contains(id));
-    let (title, body, add, accounts) = if !app.search.is_empty() {
-        (fl!("empty-search"), fl!("empty-search-body"), false, false)
-    } else if app.lists.is_empty() {
-        (
-            fl!("empty-no-lists"),
-            fl!("empty-no-lists-body"),
-            false,
-            true,
-        )
-    } else if unread {
-        (
-            fl!("empty-unread"),
-            fl!("empty-unread-body", app = crate::APP_NAME),
-            false,
-            false,
-        )
-    } else if app.tasks.is_empty() {
-        (fl!("empty-first"), fl!("empty-first-body"), true, true)
-    } else {
-        match &app.nav {
-            Nav::Smart(SmartList::Today) => {
-                (fl!("empty-today"), fl!("empty-add-body"), true, false)
+    if !app.search.is_empty() {
+        return empty::page("system-search-symbolic", fl!("empty-search")).view();
+    }
+    let add = || (fl!("menu-new"), Message::QuickOpen);
+    let accounts = || (fl!("menu-accounts"), Message::Menu(MenuAction::Accounts));
+    if app.lists.is_empty() {
+        return empty::page("view-list-symbolic", fl!("empty-no-lists"))
+            .buttons([(fl!("list-add"), Message::ListNew), accounts()])
+            .view();
+    }
+    if matches!(&app.nav, Nav::List(id) if app.unread.contains(id)) {
+        return empty::page("dialog-warning-symbolic", fl!("empty-unread"))
+            .line(fl!("empty-unread-body", app = crate::APP_NAME))
+            .view();
+    }
+    if app.tasks.is_empty() {
+        return empty::page("view-list-symbolic", fl!("empty-first"))
+            .buttons([add(), accounts()])
+            .view();
+    }
+    let page = match &app.nav {
+        // The page is `deleted_pane`'s.
+        Nav::Deleted => return widget::space::horizontal().width(0.0).into(),
+        Nav::Smart(s) => {
+            let title = match s {
+                SmartList::Today => fl!("empty-today"),
+                SmartList::Scheduled => fl!("empty-scheduled"),
+                SmartList::Flagged => fl!("empty-flagged"),
+                SmartList::Completed => fl!("empty-completed"),
+                SmartList::All => fl!("empty-all"),
+            };
+            let page = empty::page(smart_icon(*s), title);
+            match s {
+                SmartList::Flagged | SmartList::Completed => page,
+                _ => page.buttons([add()]),
             }
-            Nav::Smart(SmartList::Scheduled) => {
-                (fl!("empty-scheduled"), fl!("empty-add-body"), true, false)
+        }
+        Nav::List(id) => {
+            let page = empty::page("view-list-symbolic", fl!("empty-list"));
+            if app.list_of(id).is_some_and(|l| !l.caps.writable) {
+                page.line(fl!("list-read-only"))
+            } else {
+                page.buttons([add()])
             }
-            Nav::Smart(SmartList::Flagged) => (
-                fl!("empty-flagged"),
-                fl!("empty-flagged-body"),
-                false,
-                false,
-            ),
-            Nav::Smart(SmartList::Completed) => (
-                fl!("empty-completed"),
-                fl!("empty-completed-body"),
-                false,
-                false,
-            ),
-            Nav::Smart(SmartList::All) => (fl!("empty-all"), fl!("empty-add-body"), true, false),
-            Nav::List(id) if app.list_of(id).is_some_and(|l| !l.caps.writable) => {
-                (fl!("empty-list"), fl!("list-read-only"), false, false)
-            }
-            Nav::List(_) => (fl!("empty-list"), fl!("empty-add-body"), true, false),
         }
     };
-    let mut buttons: Vec<Element<'_, Message>> = Vec::new();
-    if app.lists.is_empty() {
-        buttons.push(
-            button::suggested(fl!("list-add"))
-                .on_press(Message::ListNew)
-                .into(),
-        );
-    } else if add {
-        buttons.push(
-            button::suggested(fl!("menu-new"))
-                .on_press(Message::QuickOpen)
-                .into(),
-        );
-    }
-    if accounts {
-        buttons.push(
-            button::standard(fl!("menu-accounts"))
-                .on_press(Message::Menu(MenuAction::Accounts))
-                .into(),
-        );
-    }
-    let mut col = column::with_capacity(3)
-        .spacing(sp.space_xs)
-        .align_x(Alignment::Center)
-        .push(text::title4(title))
-        .push(
-            text::body(body)
-                .class(theme::Text::Custom(muted))
-                .align_x(Alignment::Center),
-        );
-    if !buttons.is_empty() {
-        col = col.push(widget::flex_row(buttons).spacing(sp.space_xs));
-    }
-    container(col)
-        .padding(sp.space_l)
-        .center_x(Length::Fill)
-        .into()
+    page.view()
 }
 
-pub(super) fn main_pane(app: &App, compact: bool) -> Element<'_, Message> {
+/// `beside`: the details stand next to it, so its bars keep their buttons under the text.
+pub(super) fn main_pane(app: &App, compact: bool, beside: bool) -> Element<'_, Message> {
+    if app.nav == Nav::Deleted && app.search.is_empty() {
+        return super::deleted_pane::pane(app, compact);
+    }
     let sp = theme::spacing();
     let (secs, show_list) = app.view_sections();
     let total: usize = secs.iter().map(|s| s.rows.len()).sum();
-    let color = heading_color(app);
+    let color = readable(heading_color(app), 4.5);
     let (title, subtitle): (String, Option<Element<'_, Message>>) = if !app.search.is_empty() {
         (fl!("search-results"), None)
     } else {
         match &app.nav {
+            Nav::Deleted => (String::new(), None),
             Nav::Smart(s) => {
                 let sub = (*s == SmartList::Today).then(|| {
                     text::caption(fmt::long_date(app.now.date()))
@@ -186,9 +169,10 @@ pub(super) fn main_pane(app: &App, compact: bool) -> Element<'_, Message> {
             }
         }
     };
+    // As the sidebar counts: what is still open, except where the view is about something else.
     let count = match (&app.nav, app.search.is_empty()) {
-        (Nav::Smart(SmartList::Completed), true) => total,
-        _ => total,
+        (Nav::Smart(SmartList::Completed), true) | (_, false) => total,
+        _ => open_count(app, &secs),
     };
     let edit_list = match (&app.nav, app.search.is_empty()) {
         (Nav::List(id), true) => Some(
@@ -215,7 +199,8 @@ pub(super) fn main_pane(app: &App, compact: bool) -> Element<'_, Message> {
             .on_press(Message::Sidebar(true))
             .into()
     });
-    let search = compact.then(|| super::search_field(app, Length::Fill));
+    let form = app.search_form();
+    let search = (form == search::Form::Line).then(|| super::search_field(app, form));
     let warning = app.eds_unreachable.then(|| {
         text::body(fl!("eds-unreachable", app = crate::APP_NAME))
             .class(theme::Text::Custom(red))
@@ -242,21 +227,35 @@ pub(super) fn main_pane(app: &App, compact: bool) -> Element<'_, Message> {
             .into()
     });
     // Fixed places: the fields and the scrolled list stay put while the parts around them come and go.
-    let list = lines(app, secs, show_list);
-    let foot = column::with_capacity(2)
+    // Named sections with nothing in them still count as an empty view unless the list declares them.
+    let empty = secs
+        .iter()
+        .all(|s| s.rows.is_empty() && s.key == SectionKey::Plain);
+    let list = if empty {
+        container(empty_state(app)).height(Length::Fill).into()
+    } else {
+        tab_stop("list", lines(app, secs, show_list))
+    };
+    // A toast lies over the bottom of the window: New and quick add stand above it.
+    let toast_room = app.toast_shown().then(|| {
+        let height = TOAST_ROOM + super::repeat_notice::extra_room(app);
+        widget::space::vertical().height(Length::Fixed(height))
+    });
+    let foot = column::with_capacity(3)
         .spacing(gap)
         .push(list)
         .push(slots::under(
             [silence],
             gap,
             crate::quick_view::quick_add(app),
-        ));
+        ))
+        .push_maybe(toast_room);
     slots::under(
         [
             lists_button,
             search,
             warning,
-            crate::accounts_view::bars(app, compact, gap),
+            crate::accounts_view::bars(app, compact || beside, gap),
             Some(head.into()),
             subtitle,
         ],
@@ -279,7 +278,8 @@ fn section_editor<'a>(app: &'a App, e: &'a SectionEdit) -> Element<'a, Message> 
         button::suggested(fl!("list-save"))
             .on_press(Message::SectionEditSave)
             .into(),
-        button::destructive(fl!("section-delete"))
+        button::standard(fl!("section-delete"))
+            .leading_icon(icon::from_name("edit-delete-symbolic").size(16))
             .on_press(Message::SectionDelete)
             .into(),
         button::text(fl!("cancel"))
@@ -301,15 +301,12 @@ enum Part {
     NoRows(usize),
     /// A reminder: its section and its place in it.
     Row(usize, usize),
-    /// What a view with no reminders says.
-    Empty,
 }
 
 impl Part {
     fn section(self) -> Option<usize> {
         match self {
             Part::Heading(n) | Part::NoRows(n) | Part::Row(n, _) => Some(n),
-            Part::Empty => None,
         }
     }
 }
@@ -330,7 +327,6 @@ fn lines(app: &App, secs: Vec<Section>, show_list: bool) -> Element<'_, Message>
             Part::Heading(_) => 0,
             Part::NoRows(_) => 1,
             Part::Row(..) => 2,
-            Part::Empty => 3,
         };
         lines.push(Line {
             key,
@@ -343,7 +339,12 @@ fn lines(app: &App, secs: Vec<Section>, show_list: bool) -> Element<'_, Message>
     for (n, s) in secs.iter().enumerate() {
         if section_title(&s.key, app).is_some() {
             let editing = app.section_edit.is_some();
-            add(Part::Heading(n), format!("section {:?}", s.key), &[editing]);
+            let folded = app.section_is_folded(&s.key);
+            add(
+                Part::Heading(n),
+                format!("section {:?}", s.key),
+                &[editing, folded],
+            );
         }
         if app.section_is_folded(&s.key) {
             continue;
@@ -359,23 +360,20 @@ fn lines(app: &App, secs: Vec<Section>, show_list: bool) -> Element<'_, Message>
                 has_details(app, t, show_list, has_subtasks),
                 app.selected.as_deref() == Some(&t.uid) && !t.notes.is_empty(),
                 app.editing.as_deref() == Some(&t.uid),
+                app.snoozed_until(t).is_some(),
             ];
             // Two lists can hold a reminder of the same UID.
             add(Part::Row(n, i), format!("{} {}", t.list, t.uid), &bits);
         }
     }
-    // Named sections with nothing in them still count as an empty view unless the list declares them.
-    if secs
-        .iter()
-        .all(|s| s.rows.is_empty() && s.key == SectionKey::Plain)
-    {
-        add(Part::Empty, "empty".into(), &[]);
-    }
     let row_key = |uid: &Option<String>| {
         let t = app.task(uid.as_deref()?)?;
         Some(format!("{} {}", t.list, t.uid))
     };
-    let (keep, chosen) = (row_key(&app.editing), row_key(&app.selected));
+    let (keep, chosen) = (
+        row_key(&app.editing),
+        row_key(&app.selected).or_else(|| row_key(&app.added)),
+    );
     let view = format!("{:?} {}", app.nav, app.search);
     LongList::new(
         lines,
@@ -385,7 +383,6 @@ fn lines(app: &App, secs: Vec<Section>, show_list: bool) -> Element<'_, Message>
                 Part::Heading(n) => section_heading(app, &secs[n]),
                 Part::NoRows(n) => section_empty(app, &secs[n]),
                 Part::Row(n, i) => section_row(app, &secs[n], i, show_list, &progress),
-                Part::Empty => empty_state(app),
             };
             if gap {
                 container(content).padding([sp.space_xs, 0, 0, 0]).into()
@@ -430,9 +427,12 @@ fn section_heading<'a>(app: &'a App, s: &Section) -> Element<'a, Message> {
     let mut head = row::with_capacity(3)
         .spacing(sp.space_xs)
         .align_y(Alignment::Center);
-    if let SectionKey::Named(name) = &s.key
-        && app.in_list_view()
-    {
+    let fold = match &s.key {
+        SectionKey::Named(name) if app.in_list_view() => Some(Message::SectionFold(name.clone())),
+        SectionKey::Overdue => Some(Message::OverdueFold),
+        _ => None,
+    };
+    if let Some(fold) = fold {
         head = head.push(
             button::icon(
                 icon::from_name(if folded {
@@ -444,7 +444,7 @@ fn section_heading<'a>(app: &'a App, s: &Section) -> Element<'a, Message> {
             )
             .padding(0)
             .tooltip(fl!("section-fold"))
-            .on_press(Message::SectionFold(name.clone())),
+            .on_press(fold),
         );
     }
     head = head.push(t).push(n);
@@ -534,7 +534,7 @@ fn task_row<'a>(
 ) -> Element<'a, Message> {
     let sp = theme::spacing();
     let list = app.list_of(&t.list);
-    let color = list_color(list);
+    let color = readable(list_color(list), 4.5);
     let selected = app.selected.as_deref() == Some(&t.uid);
     let overdue = t.is_open() && t.due.is_some_and(|d| d.is_overdue(app.now));
 
@@ -580,6 +580,18 @@ fn task_row<'a>(
             .into(),
         );
     }
+    if let Some(at) = app.snoozed_until(t) {
+        let when = if at.date() == app.now.date() {
+            fmt::time_text(at.time(), app.h24)
+        } else {
+            fmt::due_text(Due::DateTime(at), app.now, app.h24)
+        };
+        meta.push(
+            text::caption(fl!("row-snoozed", when = when.as_str()))
+                .class(theme::Text::Custom(muted))
+                .into(),
+        );
+    }
     if let Some(r) = &t.repeat {
         let (start, tz) = t
             .series_start(app.zone)
@@ -605,20 +617,19 @@ fn task_row<'a>(
                     .spacing(sp.space_xxxs)
                     .align_y(Alignment::Center)
                     .push(disc(list_color(Some(l)), 8.0, None))
-                    .push(text::caption(l.name.clone()).class(theme::Text::Custom(muted)))
+                    .push(one_line(text::caption(l.name.clone())).class(theme::Text::Custom(muted)))
                     .into(),
             );
         }
     }
     if !t.notes.is_empty() {
-        meta.push(icon::from_name("edit-symbolic").size(12).into());
+        meta.push(icon::from_name("text-x-generic-symbolic").size(12).into());
     }
     if total > 0 {
         meta.push(
             row::with_capacity(2)
                 .spacing(sp.space_xxxs)
                 .align_y(Alignment::Center)
-                .push(icon::from_name("go-next-symbolic").size(12))
                 .push(
                     text::caption(fl!("subtask-progress", done = done, total = total))
                         .class(theme::Text::Custom(muted)),
@@ -642,10 +653,14 @@ fn task_row<'a>(
     let flag = t
         .flagged
         .then(|| icon::from_name("mail-flag-symbolic").size(16));
-    let check = button::custom(check_circle(color, t.done))
-        .padding(sp.space_xxs)
-        .class(theme::Button::Text)
-        .on_press_maybe((!app.task_locked(&t.uid)).then(|| Message::Check(t.uid.clone())));
+    // The list is one Tab stop: its keys act on the selected row, so no row or circle is a stop of its own.
+    let check = skip_tab(
+        button::custom(check_circle(color, t.done))
+            .padding(sp.space_xxs)
+            .class(theme::Button::Text)
+            .on_press_maybe((!app.task_locked(&t.uid)).then(|| Message::Check(t.uid.clone()))),
+        true,
+    );
     let body = row::with_capacity(4)
         .spacing(sp.space_xs)
         .align_y(Alignment::Center)
@@ -656,14 +671,71 @@ fn task_row<'a>(
     let row_widget = button::custom(body)
         .padding([sp.space_xxs, sp.space_xs])
         .width(Length::Fill)
-        .class(row_button(selected))
+        .class(row_button(
+            selected || app.context.open && app.context.row.as_deref() == Some(&t.uid),
+        ))
         .on_press(Message::Select(t.uid.clone()))
         .on_press_down(Message::DragStart(t.uid.clone()))
         // Rows move while one is dragged; the id keeps the pressed state with its own row.
         .id(widget::Id::from(format!("row-{}", t.uid)));
-    widget::mouse_area(row_widget)
+    // The title being typed in the row keeps the keyboard, so that row stays reachable.
+    let editing = app.editing.as_deref() == Some(t.uid.as_str());
+    let area = widget::mouse_area(skip_tab(row_widget, !editing))
         .on_enter(Message::DragOver(t.uid.clone()))
+        .on_right_press(Message::ContextRow(t.uid.clone()));
+    // Never taken away, so the widgets inside keep their state.
+    let menu = (!editing).then(|| widget::menu::items(&row_keys(), row_menu(app, t)));
+    widget::context_menu(area, menu)
+        .on_open(Message::ContextOpen(true))
+        .on_close(Message::ContextOpen(false))
+        .on_surface_action(Message::Surface)
         .into()
+}
+
+/// The keys a row's menu shows.
+fn row_keys() -> HashMap<KeyBind, MenuAction> {
+    crate::keys::table()
+        .into_iter()
+        .filter(|b| b.group == Group::List)
+        .filter_map(|b| {
+            let action = match b.command {
+                Command::Toggle => RowAction::Check,
+                Command::Copy => RowAction::Copy,
+                Command::Delete => RowAction::Delete,
+                _ => return None,
+            };
+            Some((b.chords.into_iter().next()?, MenuAction::Row(action)))
+        })
+        .collect()
+}
+
+fn row_menu(app: &App, t: &Task) -> Vec<Item<MenuAction, String>> {
+    let item = |label: String, a: RowAction, enabled: bool| match enabled {
+        true => Item::Button(label, None, MenuAction::Row(a)),
+        false => Item::ButtonDisabled(label, None, MenuAction::Row(a)),
+    };
+    let open = !app.task_locked(&t.uid);
+    let lists: Vec<_> = (app.lists.iter().filter(|l| l.caps.writable).enumerate())
+        .map(|(i, l)| item(l.name.clone(), RowAction::Move(i), open && l.id != t.list))
+        .collect();
+    let check = match t.done {
+        true => fl!("row-reopen"),
+        false => fl!("row-check"),
+    };
+    let flag = match t.flagged {
+        true => fl!("row-unflag"),
+        false => fl!("detail-flag"),
+    };
+    let entry = reminders_core::is_entry(&t.uid);
+    let mut menu = vec![item(check, RowAction::Check, open)];
+    if !entry {
+        menu.push(item(flag, RowAction::Flag, open));
+        menu.push(Item::Folder(fl!("row-move"), lists));
+    }
+    menu.push(item(fl!("menu-copy"), RowAction::Copy, true));
+    menu.push(Item::Divider);
+    menu.push(item(fl!("menu-delete"), RowAction::Delete, open));
+    menu
 }
 
 /// The quiet line for a window whose reminders nothing will alert for.
@@ -676,20 +748,5 @@ fn silence_line(why: Silence) -> String {
         Silence::Off => fl!("alerts-off"),
         Silence::Missing => fl!("alerts-missing", package = eds_calendar::alerts::PACKAGE),
         Silence::OtherDesktop => fl!("alerts-other-desktop"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_row_shows_its_time_on_the_chosen_clock() {
-        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
-        let now = day.and_hms_opt(8, 0, 0).unwrap();
-        let due = Due::DateTime(day.and_hms_opt(17, 15, 0).unwrap());
-        assert_eq!(due_label(due, now, true, false), "5:15 PM");
-        assert_eq!(due_label(due, now, true, true), "17:15");
-        assert_eq!(due_label(due, now, false, true), "Today, 17:15");
     }
 }

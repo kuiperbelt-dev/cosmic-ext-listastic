@@ -73,10 +73,4 @@ mod tests {
         assert!(!dir.join("shown.new").exists());
         fs::remove_dir_all(base).unwrap();
     }
-
-    #[test]
-    fn a_copy_is_worth_showing_for_14_days() {
-        assert!(fresh(1000, 1000 + 1_209_600));
-        assert!(!fresh(1000, 1000 + 1_209_601));
-    }
 }

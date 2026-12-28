@@ -10,13 +10,9 @@ sends nothing anywhere.
 
 For account discovery it also answers as the principal and home of that one calendar. DIR/color, when
 present, holds the calendar's color. DIR/refuse, when present, holds the status every PUT is refused with. DIR/allow,
-when present, holds how many more PUTs are taken; after them every PUT and DELETE is refused with 503. DIR/mute, when
-present, makes the server take the PUT and close the connection without an answer, once "allow" is used up.
-DIR/places, when present, says what happens to a PUT with a changed day (a VEVENT with RECURRENCE-ID) on a time
-its series does not have, or skips: "refuse" answers 409, "drop" stores the object without that day (needs
-python3-dateutil). DIR/forget, when present, holds a text, and a VEVENT that contains it is never stored. DIR/noetag,
+when present, holds how many more PUTs are taken; after them every PUT and DELETE is refused with 503.
+DIR/forget, when present, holds a text, and a VEVENT that contains it is never stored. DIR/noetag,
 when present, leaves the ETag out of the answer to a PUT, as a server does that stores something else than it was sent.
-DIR/counted, when present, gives an object another ETag with every PUT, also with one that leaves it as it was.
 DIR/lag, when present, holds for how many seconds after a PUT a GET still answers with what was there before, and
 with the ETag of that, or with "unnamed" after the number another one. With "first" after the number, PUTs that follow
 within that time do not count: what was there before the first of them is answered,
@@ -28,10 +24,7 @@ stored. DIR/end, when present, ends the server at the next PUT, which is not sto
 DIR/after, when present, holds "N|a=>b": right after the Nth PUT from then on another device replaces a with b in that
 object; with "a&c=>reset" it takes out every VEVENT that contains a or c, and with "=>touch" every object gets another
 ETag. DIR/busy, when present, holds "N STATUS SKIP": after SKIP more PUTs the next N are answered with that status.
-DIR/before does the same right before the Nth PUT is looked at. DIR/titles, when present, holds how titles
-are stored: "nfc" composes accents, "amp" writes & as &amp;, "untitled" names an empty one "(No title)",
-"mark" adds a line of the server's own to every VEVENT without one, and "trim" stores notes without blanks at the end of a
-line, with a blank before each line break.
+DIR/before does the same right before the Nth PUT is looked at.
 DIR/spread, when present, makes the server do to changed days what Google Calendar does, when a PUT has another series
 than the one stored. Another start: every changed day starts at the time of its RECURRENCE-ID and keeps its end.
 Another length: it gets that length. Another title or notes: it gets those, also over its own (Google mostly leaves a
@@ -44,7 +37,6 @@ The PUT is answered without an ETag.
 A PUT or DELETE with If-Match is refused with 412 unless that is the object's ETag, and a PUT with If-None-Match when
 there is an object.
 DIR/noget, when present, holds the status that every GET is answered with.
-DIR/delaydelete, when present, holds how many seconds a DELETE waits before it is carried out and answered.
 Every request's method and path are added to DIR/requests.
 """
 
@@ -54,7 +46,6 @@ import os
 import re
 import threading
 import time
-import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.sax.saxutils import escape
 
@@ -254,14 +245,13 @@ def spread(name, data):
 
 
 def kept(data):
-    """The object as the server stores it, and how many changed days without a place it was sent."""
+    """The object as the server stores it."""
     text = data.decode()
-    vevents = re.findall(r"BEGIN:VEVENT.*?END:VEVENT\r?\n", text, re.S)
-    lost = without_place(vevents) if text_of("places") else []
     forget = text_of("forget")
-    for e in lost + [e for e in vevents if forget and forget in e]:
-        text = text.replace(e, "")
-    return text.encode(), len(lost)
+    for e in re.findall(r"BEGIN:VEVENT.*?END:VEVENT\r?\n", text, re.S):
+        if forget and forget in e:
+            text = text.replace(e, "")
+    return text.encode()
 
 
 def dropped(data):
@@ -273,35 +263,6 @@ def dropped(data):
     if "VALARM" in names:
         text = re.sub(r"BEGIN:VALARM.*?END:VALARM\r?\n", "", text, flags=re.S)
     return re.sub(r"(?m)^(%s)[;:][^\n]*\n" % "|".join(names), "", text).encode()
-
-
-def titled(data):
-    """`data` with its titles as the server stores them."""
-    ways = (text_of("titles") or "").split()
-
-    def title(found):
-        text = found[1].strip()
-        if "nfc" in ways:
-            text = unicodedata.normalize("NFC", text)
-        if "amp" in ways:
-            text = text.replace("\\;", ";").replace("&amp;", "&").replace("&", "&amp;")
-        if "untitled" in ways and not text:
-            text = "(No title)"
-        return "SUMMARY:%s\r\n" % text
-
-    if not ways:
-        return data
-    text = re.sub(r"\r?\n[ \t]", "", data.decode())
-    if "untitled" in ways:
-        bare = lambda e: e[0] if "\nSUMMARY" in e[0] else e[0].replace("END:VEVENT", "SUMMARY:\r\nEND:VEVENT")
-        text = re.sub(r"BEGIN:VEVENT.*?END:VEVENT", bare, text, flags=re.S)
-    if "mark" in ways:
-        mark = lambda e: e[0] if "\nX-MARK" in e[0] else e[0].replace("END:VEVENT", "X-MARK:1\r\nEND:VEVENT")
-        text = re.sub(r"BEGIN:VEVENT.*?END:VEVENT", mark, text, flags=re.S)
-    if "trim" in ways:
-        trim = lambda l: " \\n".join(part.rstrip() for part in l[0].rstrip().split("\\n")) + "\r\n"
-        text = re.sub(r"(?m)^DESCRIPTION[^\n]*\n", trim, text)
-    return re.sub(r"(?m)^SUMMARY[^:\r\n]*:([^\r\n]*)\r?\n", title, text).encode()
 
 
 def elsewhere(when, name):
@@ -334,12 +295,10 @@ def elsewhere(when, name):
 
 # What a GET still answers with: the time it ends, the old object and its ETag, or no object.
 behind = {}
-# How many PUTs of each object were stored.
-written = {}
 
 
 def etag(name):
-    more = (text_of("touched") or "") + (str(written.get(name, 0)) if text_of("counted") is not None else "")
+    more = text_of("touched") or ""
     return '"%s"' % hashlib.sha1(read(name) + more.encode()).hexdigest()
 
 
@@ -496,13 +455,7 @@ class Handler(BaseHTTPRequestHandler):
         name = os.path.basename(self.path)
         with lock:
             if self.refused():
-                if not os.path.exists(os.path.join(root, "mute")):
-                    return self.send(503)
-                writes += 1
-                with open(os.path.join(root, name), "wb") as f:
-                    f.write(data)
-                self.close_connection = True
-                return
+                return self.send(503)
             count, status, skip = map(int, (text_of("busy") or "0 0 0").split())
             if count:
                 with open(os.path.join(root, "busy"), "w") as f:
@@ -522,14 +475,12 @@ class Handler(BaseHTTPRequestHandler):
             elsewhere("before", name)
             if self.conflict(name):
                 return self.send(412)
-            data, homeless = kept(data)
-            if homeless and text_of("places") == "refuse":
-                return self.send(409)
+            data = kept(data)
             if text_of("spread") is not None and behind_itself(name, data):
                 with open(os.path.join(root, "refusals"), "a") as f:
                     f.write("%d\n" % writes)
                 return self.send(409)
-            data = dropped(titled(data))
+            data = dropped(data)
             if text_of("spread") is not None:
                 data = spread(name, data)
             lag = (text_of("lag") or "0").split()
@@ -542,7 +493,6 @@ class Handler(BaseHTTPRequestHandler):
                     old = first
                 behind[name] = (time.time() + float(lag[0]), old)
             writes += 1
-            written[name] = written.get(name, 0) + 1
             if os.path.exists(os.path.join(root, "allow")):
                 left = int(read("allow"))
                 with open(os.path.join(root, "allow"), "w") as f:
@@ -559,7 +509,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         self.body()
-        time.sleep(float(text_of("delaydelete") or 0))
         with lock:
             if self.refused():
                 return self.send(503)

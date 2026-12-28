@@ -3,11 +3,14 @@
 use super::*;
 use crate::keys::{self, Command, Group};
 use cosmic::widget::color_picker::ColorPickerUpdate;
+use reminders_core::model::{DAY_BEFORE, ON_THE_DAY};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Nav {
     Smart(SmartList),
     List(String),
+    /// Recently deleted.
+    Deleted,
 }
 
 /// What the command line asked for.
@@ -43,9 +46,20 @@ impl cosmic::app::CosmicFlags for Flags {
 pub enum MenuAction {
     NewReminder,
     NewList,
+    /// From a row's right-click menu.
+    Row(RowAction),
+    EditList,
+    DeleteList,
+    /// From a list's right-click menu.
+    EditRowList,
+    DeleteRowList,
     Find,
+    Undo,
+    Redo,
+    Sidebar,
     Accounts,
     ToggleCompleted,
+    CopyReminder,
     DeleteReminder,
     Settings,
     Shortcuts,
@@ -66,11 +80,20 @@ impl menu::Action for MenuAction {
 pub fn keybinds() -> HashMap<KeyBind, MenuAction> {
     keys::table()
         .into_iter()
-        .filter(|b| b.group == Group::Window || b.command == Command::Delete)
+        .filter(|b| {
+            b.group == Group::Window
+                || matches!(
+                    b.command,
+                    Command::Copy | Command::Delete | Command::Undo | Command::Redo
+                )
+        })
         .filter_map(|b| {
             let action = match b.command {
                 // Listed beside the menu entry; the list itself takes the key.
+                Command::Copy => MenuAction::CopyReminder,
                 Command::Delete => MenuAction::DeleteReminder,
+                Command::Undo => MenuAction::Undo,
+                Command::Redo => MenuAction::Redo,
                 c => menu_action(c)?,
             };
             Some((b.chords.into_iter().next()?, action))
@@ -82,6 +105,7 @@ pub fn menu_action(c: Command) -> Option<MenuAction> {
     Some(match c {
         Command::New => MenuAction::NewReminder,
         Command::Find => MenuAction::Find,
+        Command::Sidebar => MenuAction::Sidebar,
         Command::Close => MenuAction::Close,
         Command::Quit => MenuAction::Quit,
         Command::Shortcuts => MenuAction::Shortcuts,
@@ -111,9 +135,14 @@ pub enum DatePreset {
 pub enum Message {
     Nav(Nav),
     Select(String),
+    /// A right press on a reminder's row, or on a list's.
+    ContextRow(String),
+    ContextList(String),
+    ContextOpen(bool),
     Check(String),
     Search(String),
     SearchClear,
+    FocusSearch,
     QuickOpen,
     QuickAction(text_editor::Action),
     QuickSubmit,
@@ -134,13 +163,15 @@ pub enum Message {
     PickerStep(i32),
     PickerKey(mini_month::Action),
     PickerSelect(NaiveDate),
-    Notify(usize),
+    Notify(Option<i32>),
     Repeat(usize),
     MoveToList(usize),
     Section(String),
     SubtaskInput(String),
     SubtaskAdd,
     DetailClose,
+    /// A checked reminder has been in view long enough.
+    Leave(u64),
     Delete,
     EditEnter,
     EditDone,
@@ -154,13 +185,20 @@ pub enum Message {
     DragOver(String),
     DragEnd,
     DragSection(String),
-    DragList(String),
+    /// The pointer pressed a list in the sidebar.
+    ListPress(String),
+    /// The pointer came over a list in the sidebar, at this place among the lists.
+    DragList(String, usize),
     DragListLeave(String),
     SectionEditOpen(String),
     SectionEditInput(String),
     SectionEditSave,
     SectionEditClose,
     SectionDelete,
+    /// Enter in a text field while searching, with the field that has the keyboard.
+    SearchEnter(Option<widget::Id>),
+    /// Folds Today's overdue section, or opens it.
+    OverdueFold,
     SectionFold(String),
     SectionAdd,
     SectionInput(String),
@@ -170,6 +208,9 @@ pub enum Message {
     ListName(String),
     ListColor(String),
     ListSave,
+    /// The list's name has not changed for a while.
+    ListFlush(u64),
+    Snoozes(Vec<((String, String), i64)>),
     ListDelete,
     ListUndo(ToastId, u64),
     /// Undo in the toast of a new list closed before it was added.
@@ -177,6 +218,18 @@ pub enum Message {
     /// Undo in the toast of a deleted reminder, or of a repeating one that moved on.
     Undo(ToastId, u64),
     ListDrawerClose,
+    /// Restore, on the entry of Recently deleted with this id.
+    Restore(String),
+    /// "Delete forever" on one entry, or "Empty…" for all: asked first.
+    PurgeAsk(Option<String>),
+    Purge,
+    PurgeKeep,
+    /// The buttons of the notice about a repeat, by the number it carries.
+    RepeatYes(u64),
+    RepeatOpen(u64),
+    RepeatUndo(u64),
+    /// Closed, or its time ran out.
+    RepeatClose(u64),
     Flush(u64),
     Tick,
     /// The loading sign is due.
@@ -226,7 +279,7 @@ pub enum Message {
         captured: bool,
     },
     CloseToast(ToastId),
-    Surface(cosmic::surface::Action),
+    Surface(cosmic::surface::Action<Message>),
 }
 
 impl Message {
@@ -254,7 +307,7 @@ impl Message {
     }
 }
 
-pub const NOTIFY_MINUTES: [Option<u32>; 7] = [
+pub const NOTIFY_MINUTES: [Option<i32>; 7] = [
     None,
     Some(0),
     Some(5),
@@ -263,3 +316,6 @@ pub const NOTIFY_MINUTES: [Option<u32>; 7] = [
     Some(60),
     Some(1440),
 ];
+
+/// The choices for a date with no time, which counts from its midnight.
+pub const NOTIFY_ON_DATE: [Option<i32>; 3] = [None, Some(ON_THE_DAY), Some(DAY_BEFORE)];

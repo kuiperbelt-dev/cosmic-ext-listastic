@@ -34,6 +34,8 @@ impl From<std::io::Error> for StoreError {
 pub const CHANGED: &str = "changed";
 /// The error of a change to a task that is no longer in its list.
 pub const GONE: &str = "gone";
+/// The error of a move to a list that cannot keep the single dates a repeating task had changed. Nothing was moved.
+pub const CHANGED_DATES: &str = "changed-dates";
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
@@ -177,6 +179,10 @@ pub trait TaskStore {
     /// store fails with [`CHANGED`] or [`GONE`] when the task is another one since.
     fn undo(&mut self, before: &Task, _left: Option<&Task>) -> Result<()> {
         self.save(before)
+    }
+    /// The lists that cannot be deleted, such as those an account keeps.
+    fn kept_lists(&self) -> Vec<ListId> {
+        Vec::new()
     }
     /// Deletes the task. Such a store fails with [`CHANGED`] when it is not as `task` says any more.
     fn delete(&mut self, task: &Task) -> Result<()>;

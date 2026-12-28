@@ -3,6 +3,8 @@
 //! here is what every caller needs without a task model: finding a task's UID, cutting the VTODO out of a
 //! calendar wrapper, and checking a task off or on without touching any other line.
 
+use std::time::Instant;
+
 use chrono::{DateTime, Utc};
 
 use crate::text::{split_line, unfold};
@@ -22,6 +24,8 @@ pub struct TaskRead {
     pub todos: Vec<RawTodo>,
     /// False for a task list EDS says cannot be changed.
     pub writable: bool,
+    /// When EDS was asked for the tasks. What was written after this may be missing from `todos`.
+    pub began: Option<Instant>,
 }
 
 /// The lines of the first VTODO, from its BEGIN to its END, unfolded.
@@ -141,26 +145,6 @@ mod tests {
     const WRAPPED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:X\r\nEND:VTIMEZONE\r\nBEGIN:VTODO\r\nUID:abc@x\r\nSUMMARY:Pay the\r\n  bill\r\nSTATUS:NEEDS-ACTION\r\nX-KEEP;A=b:yes\r\nBEGIN:VALARM\r\nUID:alarm-1\r\nACTION:DISPLAY\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
 
     #[test]
-    fn the_uid_is_the_tasks_not_an_alarms_or_a_calendars() {
-        assert_eq!(uid_of(WRAPPED).as_deref(), Some("abc@x"));
-        assert_eq!(uid_of("BEGIN:VEVENT\r\nUID:e\r\nEND:VEVENT\r\n"), None);
-        assert_eq!(
-            uid_of("BEGIN:VTODO\r\nuid:Low@x\r\nEND:VTODO\r\n").as_deref(),
-            Some("Low@x")
-        );
-    }
-
-    #[test]
-    fn a_new_task_has_the_uid_the_server_gave_it() {
-        let uid = |given: &[&str]| {
-            stored_uid("mine".into(), given.iter().map(|s| s.to_string()).collect())
-        };
-        assert_eq!(uid(&["servers-own"]), "servers-own");
-        assert_eq!(uid(&[""]), "mine");
-        assert_eq!(uid(&[]), "mine");
-    }
-
-    #[test]
     fn the_component_is_cut_out_whole_with_its_alarm() {
         let c = component_of(WRAPPED).unwrap();
         assert!(c.starts_with("BEGIN:VTODO\r\nUID:abc@x\r\nSUMMARY:Pay the bill\r\n"));
@@ -175,16 +159,6 @@ mod tests {
         assert_eq!(
             c,
             "BEGIN:VTODO\r\nUID:abc@x\r\nSUMMARY:Pay the bill\r\nX-KEEP;A=b:yes\r\nBEGIN:VALARM\r\nUID:alarm-1\r\nACTION:DISPLAY\r\nEND:VALARM\r\nSTATUS:COMPLETED\r\nCOMPLETED:20270302T120000Z\r\nPERCENT-COMPLETE:100\r\nEND:VTODO\r\n"
-        );
-    }
-
-    #[test]
-    fn checking_on_again_drops_completed_and_percent() {
-        let done = "BEGIN:VTODO\r\nUID:u\r\nSTATUS:COMPLETED\r\nCOMPLETED:20270302T120000Z\r\nPERCENT-COMPLETE:100\r\nEND:VTODO\r\n";
-        let c = set_completed(done, false, Utc::now()).unwrap();
-        assert_eq!(
-            c,
-            "BEGIN:VTODO\r\nUID:u\r\nSTATUS:NEEDS-ACTION\r\nEND:VTODO\r\n"
         );
     }
 

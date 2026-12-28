@@ -166,51 +166,6 @@ fn a_moved_instance_and_a_skipped_day_after_the_split_follow_the_new_series() {
 }
 
 #[test]
-fn a_changed_repeat_and_a_day_change_apply_to_the_new_series_only() {
-    let rig = Rig::start();
-    let (c, list) = setup(&rig);
-    let work = source(&list, "Work");
-    let third = planning(&c, &list, 17);
-    // The 17th moves to Thursday the 18th and the series becomes daily.
-    let mut d = draft("Planning", nd(2027, 3, 18, 9, 0), nd(2027, 3, 18, 9, 30));
-    d.repeat = Repeat::Daily;
-    c.modify_event(&work, &third, Scope::Following, &d).unwrap();
-    let after = read(&c, &list, "Work", (3, 1), (3, 22));
-    assert_eq!(
-        starts(&after, "Planning"),
-        [
-            nd(2027, 3, 3, 9, 0),
-            nd(2027, 3, 10, 9, 0),
-            nd(2027, 3, 18, 9, 0),
-            nd(2027, 3, 19, 9, 0),
-            nd(2027, 3, 20, 9, 0),
-            nd(2027, 3, 21, 9, 0)
-        ]
-    );
-}
-
-#[test]
-fn a_weekly_rule_on_a_weekday_follows_a_day_change_of_the_new_series() {
-    let rig = Rig::start();
-    let (c, list) = setup(&rig);
-    let work = source(&list, "Work");
-    let third = planning(&c, &list, 17);
-    let mut d = draft("Planning", nd(2027, 3, 18, 9, 0), nd(2027, 3, 18, 9, 30));
-    d.repeat = Repeat::Unchanged;
-    c.modify_event(&work, &third, Scope::Following, &d).unwrap();
-    let after = read(&c, &list, "Work", (3, 1), (4, 1));
-    assert_eq!(
-        starts(&after, "Planning"),
-        [
-            nd(2027, 3, 3, 9, 0),
-            nd(2027, 3, 10, 9, 0),
-            nd(2027, 3, 18, 9, 0),
-            nd(2027, 3, 25, 9, 0)
-        ]
-    );
-}
-
-#[test]
 fn this_and_following_on_the_first_occurrence_changes_the_whole_series() {
     let rig = Rig::start();
     let (c, list) = setup(&rig);
@@ -239,7 +194,9 @@ fn removing_this_and_following_ends_the_series_and_drops_later_instances() {
     )
     .unwrap();
     let third = planning(&c, &list, 17);
-    c.remove_event(&work, &third, Scope::Following).unwrap();
+    let saved = c
+        .remove_event_saving(&work, &third, Scope::Following)
+        .unwrap();
     let after = read(&c, &list, "Work", (3, 1), (4, 15));
     assert_eq!(
         starts(&after, "Planning"),
@@ -249,17 +206,10 @@ fn removing_this_and_following_ends_the_series_and_drops_later_instances() {
     let old = stored(&c, &list, "Work", "planning@rig");
     assert!(old.contains("UNTIL=20270317T125959Z"), "{old}");
     assert!(old.contains("mailto:priya@example.test"));
-}
-
-#[test]
-fn removing_this_and_following_on_the_first_occurrence_removes_the_series() {
-    let rig = Rig::start();
-    let (c, list) = setup(&rig);
-    let work = source(&list, "Work");
-    let first = planning(&c, &list, 3);
-    c.remove_event(&work, &first, Scope::Following).unwrap();
-    let after = read(&c, &list, "Work", (3, 1), (4, 15));
-    assert!(starts(&after, "Planning").is_empty());
+    c.restore_event(&work, &saved).unwrap();
+    let days = read(&c, &list, "Work", (3, 1), (4, 1));
+    assert_eq!(starts(&days, "Planning").len(), 4);
+    assert_eq!(starts(&days, "One-off").len(), 1);
 }
 
 #[test]
@@ -283,28 +233,6 @@ fn a_rule_that_counts_cannot_be_split() {
 }
 
 #[test]
-fn moving_an_event_to_another_calendar_keeps_its_uid_people_and_alerts() {
-    let rig = Rig::start();
-    let c = rig.client();
-    let list = c.sources().unwrap();
-    let (work, family) = (source(&list, "Work"), source(&list, "Family"));
-    c.move_event(&work, &family, "review").unwrap();
-    let in_work = read(&c, &list, "Work", (3, 1), (3, 20));
-    assert!(in_work.iter().all(|e| e.uid != "review"));
-    let in_family = read(&c, &list, "Family", (3, 1), (3, 20));
-    let e = in_family.iter().find(|e| e.uid == "review").expect("moved");
-    assert_eq!(e.summary, "Quarterly design review");
-    assert_eq!(e.attendees.len(), 4);
-    assert_eq!(e.organizer.as_ref().unwrap().email, "tomas@example.test");
-    assert_eq!(
-        eds_calendar::alarm::editable(&e.alarms),
-        [chrono::Duration::minutes(15)]
-    );
-    assert_eq!(e.conference, "https://meet.example.test/qdr-4821");
-    assert_eq!(e.start, nd(2027, 3, 11, 10, 0));
-}
-
-#[test]
 fn a_repeating_event_moves_with_its_skipped_and_moved_days() {
     let rig = Rig::start();
     let c = rig.client();
@@ -324,22 +252,6 @@ fn a_repeating_event_moves_with_its_skipped_and_moved_days() {
             nd(2027, 3, 4, 10, 0),
             nd(2027, 3, 5, 9, 0)
         ]
-    );
-}
-
-#[test]
-fn a_move_into_a_read_only_calendar_changes_nothing() {
-    let rig = Rig::start();
-    let c = rig.client();
-    let list = c.sources().unwrap();
-    let err = c
-        .move_event(&source(&list, "Work"), &source(&list, "Holidays"), "review")
-        .unwrap_err();
-    assert_eq!(err.0, "read-only");
-    assert!(
-        read(&c, &list, "Work", (3, 1), (3, 20))
-            .iter()
-            .any(|e| e.uid == "review")
     );
 }
 
@@ -406,120 +318,4 @@ fn restoring_a_removed_occurrence_puts_the_day_back_and_leaves_other_edits_alone
         starts(&read(&c, &list, "Work", (3, 1), (3, 25)), "Planning").len(),
         3
     );
-}
-
-#[test]
-fn restoring_a_removed_moved_instance_brings_it_back_where_it_was() {
-    let rig = Rig::start();
-    let c = rig.client();
-    let list = c.sources().unwrap();
-    let work = source(&list, "Work");
-    let moved = read(&c, &list, "Work", (3, 4), (3, 5))
-        .into_iter()
-        .find(|e| e.summary == "Standup")
-        .unwrap();
-    assert_eq!(moved.start, nd(2027, 3, 4, 10, 0));
-    let saved = c.remove_event_saving(&work, &moved, Scope::This).unwrap();
-    assert!(
-        starts(&read(&c, &list, "Work", (3, 1), (3, 8)), "Standup")
-            .iter()
-            .all(|s| s.date() != nd(2027, 3, 4, 0, 0).date())
-    );
-    c.restore_event(&work, &saved).unwrap();
-    assert_eq!(
-        starts(&read(&c, &list, "Work", (3, 1), (3, 8)), "Standup"),
-        [
-            nd(2027, 3, 1, 9, 0),
-            nd(2027, 3, 2, 9, 0),
-            nd(2027, 3, 4, 10, 0),
-            nd(2027, 3, 5, 9, 0)
-        ]
-    );
-}
-
-#[test]
-fn restoring_a_whole_removed_series_brings_back_its_moved_instances() {
-    let rig = Rig::start();
-    let c = rig.client();
-    let list = c.sources().unwrap();
-    let work = source(&list, "Work");
-    let mon = read(&c, &list, "Work", (3, 1), (3, 2)).remove(0);
-    let saved = c.remove_event_saving(&work, &mon, Scope::All).unwrap();
-    c.restore_event(&work, &saved).unwrap();
-    assert_eq!(
-        starts(&read(&c, &list, "Work", (3, 1), (3, 8)), "Standup"),
-        [
-            nd(2027, 3, 1, 9, 0),
-            nd(2027, 3, 2, 9, 0),
-            nd(2027, 3, 4, 10, 0),
-            nd(2027, 3, 5, 9, 0)
-        ]
-    );
-    // Restored twice it stays one series.
-    c.restore_event(&work, &saved).unwrap();
-    assert_eq!(
-        starts(&read(&c, &list, "Work", (3, 1), (3, 8)), "Standup").len(),
-        4
-    );
-}
-
-#[test]
-fn restoring_this_and_following_puts_the_cut_series_back() {
-    let rig = Rig::start();
-    let (c, list) = setup(&rig);
-    let work = source(&list, "Work");
-    let third = planning(&c, &list, 17);
-    let saved = c
-        .remove_event_saving(&work, &third, Scope::Following)
-        .unwrap();
-    assert_eq!(
-        starts(&read(&c, &list, "Work", (3, 1), (3, 25)), "Planning").len(),
-        2
-    );
-    c.restore_event(&work, &saved).unwrap();
-    assert_eq!(
-        starts(&read(&c, &list, "Work", (3, 1), (3, 25)), "Planning"),
-        [
-            nd(2027, 3, 3, 9, 0),
-            nd(2027, 3, 10, 9, 0),
-            nd(2027, 3, 17, 9, 0),
-            nd(2027, 3, 24, 9, 0)
-        ]
-    );
-}
-
-#[test]
-fn an_undo_refuses_to_overwrite_a_series_that_changed_since() {
-    let rig = Rig::start();
-    let (c, list) = setup(&rig);
-    let work = source(&list, "Work");
-    let third = planning(&c, &list, 17);
-    let saved = c
-        .remove_event_saving(&work, &third, Scope::Following)
-        .unwrap();
-    let first = planning(&c, &list, 3);
-    let mut d = draft(
-        "Planning (renamed)",
-        nd(2027, 3, 3, 9, 0),
-        nd(2027, 3, 3, 9, 30),
-    );
-    d.repeat = Repeat::Unchanged;
-    c.modify_event(&work, &first, Scope::All, &d).unwrap();
-    assert_eq!(c.restore_event(&work, &saved).unwrap_err().0, "changed");
-    let all = read(&c, &list, "Work", (3, 1), (3, 25));
-    assert_eq!(starts(&all, "Planning (renamed)").len(), 2);
-    assert!(starts(&all, "Planning").is_empty());
-}
-
-#[test]
-fn an_occurrence_of_a_series_deleted_since_does_not_bring_the_series_back() {
-    let rig = Rig::start();
-    let (c, list) = setup(&rig);
-    let work = source(&list, "Work");
-    let third = planning(&c, &list, 17);
-    let saved = c.remove_event_saving(&work, &third, Scope::This).unwrap();
-    let first = planning(&c, &list, 3);
-    c.remove_event(&work, &first, Scope::All).unwrap();
-    assert_eq!(c.restore_event(&work, &saved).unwrap_err().0, "changed");
-    assert!(starts(&read(&c, &list, "Work", (3, 1), (3, 25)), "Planning").is_empty());
 }

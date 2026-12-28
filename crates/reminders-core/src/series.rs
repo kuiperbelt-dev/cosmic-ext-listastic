@@ -61,13 +61,13 @@ pub struct Series {
     /// The date of the entry; with a time when one is kept.
     pub next: Due,
     /// Minutes before the due time to notify.
-    pub notify: Option<u32>,
+    pub notify: Option<i32>,
     /// See `Step::anchor_day`.
     pub anchor_day: Option<u32>,
 }
 
 /// What a task carries while its repeat comes from a series.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Followed {
     pub series: String,
     /// The rule as it was put on the task, to tell a changed choice from an unchanged one.
@@ -76,7 +76,7 @@ pub struct Followed {
     pub anchor_day: Option<u32>,
     /// The time of day and notify time the task shows, to tell a changed one from an unchanged one.
     pub time: Option<NaiveTime>,
-    pub notify: Option<u32>,
+    pub notify: Option<i32>,
     /// Which of the two the series gave the task; they are not its own.
     pub gave_time: bool,
     pub gave_notify: bool,
@@ -119,8 +119,10 @@ impl Followed {
     }
 }
 
-fn title_key(title: &str) -> String {
-    title.trim().to_lowercase()
+/// What makes two titles the same: their words, whatever the case and the spaces.
+pub(crate) fn title_key(title: &str) -> String {
+    let words: Vec<&str> = title.split_whitespace().collect();
+    words.join(" ").to_lowercase()
 }
 
 impl Series {

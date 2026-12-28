@@ -9,10 +9,10 @@ use std::time::Duration;
 
 use super::{App, Message, log};
 use crate::fl;
-use crate::worker::{Output, What};
+use crate::worker::{Output, What, forget, keep_dates, trash_failed};
 
 /// How long the toast with Undo stays up.
-pub(super) const UNDO_FOR: Duration = Duration::from_secs(10);
+pub(super) const UNDO_FOR: Duration = Duration::from_secs(15);
 
 /// The list drawer's fields. `id` is `None` while a new list is being made.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,7 +47,6 @@ impl App {
         self.mixing = None;
         self.drawer = None;
         self.list_edit = Some(e);
-        self.core.set_show_context(true);
         widget::text_input::focus(self.list_name_id.clone())
     }
 
@@ -82,15 +81,11 @@ impl App {
             && !e.name.trim().is_empty()
         {
             let n = self.dropped_lists.add(e.clone());
-            let t = self
-                .toasts
-                .push(
-                    Toast::new(fl!("list-not-added"))
-                        .action(fl!("undo"), move |id| Message::ListReopen(id, n))
-                        .duration(UNDO_FOR),
-                )
-                .map(cosmic::Action::App);
-            self.deferred.push(t);
+            self.push_toast(
+                Toast::new(fl!("list-not-added"))
+                    .action(fl!("undo"), move |id| Message::ListReopen(id, n))
+                    .duration(UNDO_FOR),
+            );
         }
         self.save_list_edit();
         self.close_list_drawer();
@@ -99,7 +94,6 @@ impl App {
     fn close_list_drawer(&mut self) {
         self.list_edit = None;
         self.mixing = None;
-        self.core.set_show_context(false);
     }
 
     /// Opens the drawer on a new list that was closed before it was added.
@@ -175,15 +169,21 @@ impl App {
         Task::none()
     }
 
+    /// The drawer's Delete list.
     pub fn list_delete(&mut self) -> Task<Message> {
-        let Some(id) = self.list_edit.as_ref().and_then(|e| e.id.clone()) else {
-            return Task::none();
-        };
+        match self.list_edit.as_ref().and_then(|e| e.id.clone()) {
+            Some(id) => self.delete_list(&id),
+            None => Task::none(),
+        }
+    }
+
+    pub fn delete_list(&mut self, id: &str) -> Task<Message> {
+        let id = id.to_string();
         let Some(list) = self.list_of(&id).cloned() else {
             return Task::none();
         };
         // Undo could only put back what has been read.
-        if self.stale.contains(&id) {
+        if self.stale.contains(&id) || self.kept.contains(&id) {
             return Task::none();
         }
         let tasks: Vec<Reminder> = self
@@ -192,6 +192,9 @@ impl App {
             .filter(|t| t.list == id)
             .cloned()
             .collect();
+        let Some(ids) = self.keep_deleted(&tasks) else {
+            return Task::none();
+        };
         log(&format!(
             "a list with {} reminders was deleted",
             tasks.len()
@@ -199,25 +202,48 @@ impl App {
         self.lists.retain(|l| l.id != id);
         self.tasks.retain(|t| t.list != id);
         self.fix_nav();
+        let list_id = id.clone();
         let target = id.clone();
-        self.worker.submit(What::ListDelete, move |s| {
-            s.delete_list(&target)?;
+        let trash = self.trash.clone();
+        let uids: Vec<String> = tasks.iter().map(|t| t.uid.clone()).collect();
+        let doomed = tasks.clone();
+        let job = self.worker.submit(What::ListDelete, move |s| {
+            let deleted = (doomed.iter())
+                .try_for_each(|t| keep_dates(s, &trash, &ids, t))
+                .and_then(|()| s.delete_list(&target));
+            if deleted.is_err() && trash.not_deleted(s, &ids, &target, &uids).is_err() {
+                trash_failed();
+            }
+            deleted?;
             Ok(Output::Nothing)
         });
         let name = list.name.clone();
         let n = self.deleted_lists.add(DeletedList { list, tasks });
-        self.close_list_drawer();
+        self.deleting.insert(job, (n, name));
+        if self
+            .list_edit
+            .as_ref()
+            .is_some_and(|e| e.id.as_deref() == Some(&list_id))
+        {
+            self.close_list_drawer();
+        }
         self.set_selected(None);
-        let t = self
-            .toasts
-            .push(
-                Toast::new(fl!("list-deleted", name = name))
-                    .action(fl!("undo"), move |id| Message::ListUndo(id, n))
-                    .duration(UNDO_FOR),
-            )
-            .map(cosmic::Action::App);
-        self.deferred.push(t);
         Task::none()
+    }
+
+    /// The answer to a list delete: only one that happened is announced, with its Undo.
+    pub(super) fn list_deleted(&mut self, job: usize, gone: bool) {
+        let Some((n, name)) = self.deleting.remove(&job) else {
+            return;
+        };
+        if !gone {
+            return;
+        }
+        self.push_toast(
+            Toast::new(fl!("list-deleted", name = name))
+                .action(fl!("undo"), move |id| Message::ListUndo(id, n))
+                .duration(UNDO_FOR),
+        );
     }
 
     /// Puts a deleted list back with its reminders and section order.
@@ -225,20 +251,81 @@ impl App {
         let Some(d) = self.deleted_lists.take(n) else {
             return Task::none();
         };
+        let trash = self.trash.clone();
+        let uids: Vec<String> = d.tasks.iter().map(|t| t.uid.clone()).collect();
+        let ids = trash.holding(&uids);
         self.worker.submit(What::ListUndo, move |s| {
             let id = s.create_list(&d.list.name, d.list.color.as_deref())?;
             s.set_list_sections(&id, &d.list.sections)?;
             // One that cannot be stored whole does not keep the others from coming back.
             let mut saved = Ok(());
+            let mut stored = Vec::new();
             for t in &d.tasks {
                 let mut t = t.clone();
                 t.list = id.clone();
-                saved = saved.and(s.save(&t));
+                let r = s.save(&t);
+                if r.is_ok() {
+                    stored.push(t.uid);
+                }
+                saved = saved.and(r);
             }
+            forget(&trash, &ids, &stored);
             saved.map(|()| Output::List(id))
         });
         self.worker.reload();
         self.set_selected(None);
         Task::none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lists_changes_act_without_a_save_button() {
+        use crate::app::testing::{HOME, demo};
+        let _one = HOME.lock().unwrap_or_else(|e| e.into_inner());
+        let (_home, mut app) = demo();
+        let id = app.lists[0].id.clone();
+        let _ = app.list_open(&id);
+        let _ = app.update_inner(Message::ListColor("#123456".into()));
+        assert_eq!(app.lists[0].color.as_deref(), Some("#123456"));
+        let _ = app.update_inner(Message::ListName("Renamed".into()));
+        let _ = app.update_inner(Message::ListFlush(app.list_name_seq));
+        assert_eq!(app.lists[0].name, "Renamed");
+        let _ = app.update_inner(Message::ListName("Closed at once".into()));
+        let _ = app.update_inner(Message::DrawerClose);
+        assert_eq!(app.lists[0].name, "Closed at once");
+    }
+
+    #[test]
+    fn undo_of_a_list_delete_brings_back_its_reminders() {
+        use crate::app::testing::{HOME, demo};
+        let _one = HOME.lock().unwrap_or_else(|e| e.into_inner());
+        let (_home, mut app) = demo();
+        let titles = |tasks: &[Reminder], list: &str| {
+            let of_list = tasks.iter().filter(|t| t.list == list);
+            let mut all: Vec<String> = of_list.map(|t| t.title.clone()).collect();
+            all.sort();
+            all
+        };
+        let id = app.lists[0].id.clone();
+        let before = titles(&app.tasks, &id);
+        assert!(!before.is_empty());
+        let _ = app.delete_list(&id);
+        let n = app.deleting.values().next().unwrap().0;
+        let _ = app.list_undo(n);
+        let answers = crate::worker::take_answers().unwrap();
+        let mut last = false;
+        while !last {
+            let done = answers.recv_blocking().unwrap();
+            last = app.worker.is_last(&done);
+            let _ = app.stored(done);
+        }
+        let crate::app::Nav::List(back) = &app.nav else {
+            panic!("the list that came back is open");
+        };
+        assert_eq!(titles(&app.tasks, back), before);
     }
 }

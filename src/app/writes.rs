@@ -8,9 +8,6 @@ use reminders_core::store::{CHANGED, CHANGED_DATES, GONE};
 /// What each reminder was when the store last told of it or was last sent it, by UID.
 pub(super) type Known = HashMap<String, Reminder>;
 
-/// What Undo puts back: each reminder before the change, and what the change left; `None` for one that was deleted.
-pub(super) type Undo = Vec<(Reminder, Option<Reminder>)>;
-
 pub(super) fn known(tasks: &[Reminder]) -> Known {
     tasks.iter().map(|t| (t.uid.clone(), t.clone())).collect()
 }
@@ -19,6 +16,7 @@ pub(super) fn known(tasks: &[Reminder]) -> Known {
 pub(super) fn failed_text(what: What, error: &str) -> String {
     match (what, error) {
         (What::ListDelete, _) => fl!("list-delete-failed"),
+        (What::Restore, _) => fl!("restore-failed"),
         (What::Undo, CHANGED | GONE) => fl!("undo-changed"),
         (What::Delete, CHANGED) => fl!("delete-changed"),
         (_, CHANGED) => fl!("save-changed"),
@@ -55,6 +53,14 @@ impl App {
         self.worker.save(tasks);
     }
 
+    /// Sends what one quick-add line made. Returns the job's number.
+    pub(super) fn save_added(&mut self, tasks: Vec<Reminder>) -> usize {
+        for t in &tasks {
+            self.known.insert(t.uid.clone(), t.clone());
+        }
+        self.worker.add(tasks)
+    }
+
     pub(super) fn save_changed(&mut self, tasks: Vec<Reminder>) {
         let (mut changes, mut new) = (Vec::new(), Vec::new());
         for t in tasks {
@@ -77,53 +83,18 @@ impl App {
         }
     }
 
-    pub(super) fn send_delete(&mut self, tasks: &[Reminder]) {
+    /// Sends deletes whose entries in Recently deleted are `ids`.
+    pub(super) fn send_delete(&mut self, tasks: &[Reminder], ids: Vec<String>) {
         let known = tasks.iter().map(|t| self.known_as(t)).collect();
-        self.worker.delete(known);
+        self.worker.delete(known, self.trash.clone(), ids);
     }
 
-    /// A toast with Undo, which puts back what `undo` holds.
-    pub(super) fn offer_undo(&mut self, text: String, undo: Undo) {
-        let n = self.undos.add(undo);
-        let t = self
-            .toasts
-            .push(
-                Toast::new(text)
-                    .action(fl!("undo"), move |id| Message::Undo(id, n))
-                    .duration(lists::UNDO_FOR),
-            )
-            .map(cosmic::Action::App);
-        self.deferred.push(t);
-    }
-
-    /// Puts back what a deletion or completion changed.
-    pub(super) fn undo(&mut self, n: u64) {
-        let undo = self.undos.take(n).unwrap_or_default();
-        for (before, _) in &undo {
-            match self.tasks.iter_mut().find(|t| t.uid == before.uid) {
-                Some(slot) => *slot = before.clone(),
-                None => self.tasks.push(before.clone()),
-            }
-            self.known.insert(before.uid.clone(), before.clone());
-        }
-        if !undo.is_empty() {
-            self.worker.undo(undo);
-        }
-        self.sync_edit_text();
-        self.sync_notes();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_move_refused_for_the_changed_dates_says_so() {
-        assert_eq!(
-            failed_text(What::Move, CHANGED_DATES),
-            "Not moved. That list can't keep the dates you changed."
+    /// A toast with Undo for the step of the history numbered `step`.
+    pub(super) fn offer_undo(&mut self, text: String, step: u64) {
+        self.push_toast(
+            Toast::new(text)
+                .action(fl!("undo"), move |id| Message::Undo(id, step))
+                .duration(lists::UNDO_FOR),
         );
-        assert_eq!(failed_text(What::Move, "io"), fl!("save-failed"));
     }
 }

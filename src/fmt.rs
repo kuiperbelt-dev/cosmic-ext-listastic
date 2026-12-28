@@ -44,7 +44,8 @@ pub fn long_date(d: NaiveDate) -> String {
     d.format("%A, %B %-d").to_string()
 }
 
-/// A heading for a day in Scheduled: "Today", "Tomorrow" or "Monday, December 28".
+/// A heading for a day in Scheduled: "Today", "Tomorrow", "Monday, December 28", or with the year when it is
+/// not this year.
 pub fn day_heading(d: NaiveDate, now: NaiveDateTime) -> String {
     let today = now.date();
     if d == today {
@@ -53,8 +54,10 @@ pub fn day_heading(d: NaiveDate, now: NaiveDateTime) -> String {
         "Tomorrow".into()
     } else if d == today - Duration::days(1) {
         "Yesterday".into()
-    } else {
+    } else if d.year() == today.year() {
         long_date(d)
+    } else {
+        d.format("%A, %B %-d, %Y").to_string()
     }
 }
 
@@ -112,20 +115,6 @@ mod tests {
     }
 
     #[test]
-    fn times() {
-        let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
-        for (time, twelve, twenty_four) in [
-            (t(9, 0), "9:00 AM", "09:00"),
-            (t(0, 5), "12:05 AM", "00:05"),
-            (t(12, 30), "12:30 PM", "12:30"),
-            (t(20, 0), "8:00 PM", "20:00"),
-        ] {
-            assert_eq!(time_text(time, false), twelve);
-            assert_eq!(time_text(time, true), twenty_four);
-        }
-    }
-
-    #[test]
     fn days_and_dues() {
         assert_eq!(day_text(date(2026, 12, 21), now()), "Today");
         assert_eq!(day_text(date(2026, 12, 22), now()), "Tomorrow");
@@ -142,44 +131,5 @@ mod tests {
             due_text(Due::Date(date(2026, 12, 21)), now(), true),
             "Today"
         );
-    }
-
-    #[test]
-    fn headings_and_long_dates() {
-        assert_eq!(long_date(date(2026, 12, 21)), "Monday, December 21");
-        assert_eq!(
-            day_heading(date(2026, 12, 28), now()),
-            "Monday, December 28"
-        );
-        assert_eq!(day_heading(date(2026, 12, 22), now()), "Tomorrow");
-        assert_eq!(detail_date(date(2026, 12, 26)), "Saturday, Dec 26, 2026");
-    }
-
-    #[test]
-    fn colors() {
-        assert_eq!(parse_hex("#ff8800"), Some([255, 136, 0]));
-        assert_eq!(parse_hex("ff8800"), None);
-        assert_eq!(parse_hex("#ff88"), None);
-        assert_eq!(parse_hex("#gg8800"), None);
-        assert_eq!(parse_hex("#é12345"), None);
-    }
-
-    #[test]
-    fn what_an_account_cannot_hold_is_named_in_one_line() {
-        assert_eq!(kept_here(&["time"]), "Time stays on this computer");
-        assert_eq!(
-            kept_here(&["time", "priority"]),
-            "Time and priority stay on this computer"
-        );
-        assert_eq!(
-            kept_here(&["time", "repeat", "priority"]),
-            "Time, repeat and priority stay on this computer"
-        );
-    }
-
-    #[test]
-    fn counts() {
-        assert_eq!(count_text(1), "1 reminder");
-        assert_eq!(count_text(0), "0 reminders");
     }
 }

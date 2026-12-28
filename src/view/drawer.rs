@@ -34,7 +34,7 @@ pub fn list_drawer<'a>(app: &'a App, e: &'a ListEdit) -> Element<'a, Message> {
             .class(theme::Container::custom(move |t| {
                 cosmic::iced::widget::container::Style {
                     border: cosmic::iced::Border {
-                        radius: 14.0.into(),
+                        radius: t.cosmic().corner_radii.radius_xl.into(),
                         width: if chosen { 2.0 } else { 0.0 },
                         color: t.cosmic().on_bg_color().into(),
                     },
@@ -63,11 +63,10 @@ pub fn list_drawer<'a>(app: &'a App, e: &'a ListEdit) -> Element<'a, Message> {
     .spacing(sp.space_xs);
     let custom =
         button::text(fl!("color-custom")).on_press_maybe(writable.then_some(Message::ColorCustom));
-    let save = button::suggested(if e.id.is_some() {
-        fl!("list-save")
-    } else {
-        fl!("list-add-new")
-    });
+    // A list that exists takes its changes as they are made; only a new one has to be added.
+    let add =
+        e.id.is_none()
+            .then(|| button::suggested(fl!("list-add-new")));
     let mut col = column::with_capacity(8)
         .spacing(sp.space_s)
         .push(text::heading(fl!("list-name")))
@@ -83,12 +82,30 @@ pub fn list_drawer<'a>(app: &'a App, e: &'a ListEdit) -> Element<'a, Message> {
                 Message::ListDefault,
             )
         }))
-        .push(save.on_press_maybe((writable && name_ok).then_some(Message::ListSave)));
-    if e.id.is_some() {
-        col = col.push(
-            button::destructive(fl!("list-delete"))
-                .on_press_maybe(writable.then_some(Message::ListDelete)),
+        .push_maybe(
+            add.map(|b| b.on_press_maybe((writable && name_ok).then_some(Message::ListSave))),
         );
+    if e.id.is_some() {
+        let kept = e.id.as_ref().is_some_and(|id| app.kept.contains(id));
+        let delete = button::standard(fl!("list-delete"))
+            .leading_icon(icon::from_name("edit-delete-symbolic").size(16))
+            .on_press_maybe((writable && !kept).then_some(Message::ListDelete));
+        let local =
+            e.id.as_ref()
+                .and_then(|id| app.list_of(id))
+                .is_some_and(|l| l.account == reminders_core::LOCAL_ACCOUNT);
+        let why = match local {
+            true => fl!("list-built-in"),
+            false => fl!("list-kept"),
+        };
+        col = match kept {
+            true => col.push(widget::tooltip(
+                delete,
+                text::body(why),
+                widget::tooltip::Position::Bottom,
+            )),
+            false => col.push(delete),
+        };
     }
     if read_only {
         col = col.push(text::caption(fl!("list-read-only")).class(theme::Text::Custom(muted)));

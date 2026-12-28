@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=dev.kuiperbelt.Alerts
+Exec=/usr/bin/cosmic-ext-alerts
+SystemdService=cosmic-ext-alerts.service

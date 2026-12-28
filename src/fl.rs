@@ -31,6 +31,11 @@ macro_rules! fl {
 
 /// Loads the requested languages; only English exists, so this keeps the fallback.
 pub fn init() {
+    // Selecting a language turns the direction marks on until the last line here. Tests run side by side and would see
+    // them, so they keep the fallback.
+    if cfg!(test) {
+        return;
+    }
     let localizer: Box<dyn Localizer> =
         Box::from(DefaultLocalizer::new(&*LANGUAGE_LOADER, &Localizations));
     let requested = i18n_embed::DesktopLanguageRequester::requested_languages();

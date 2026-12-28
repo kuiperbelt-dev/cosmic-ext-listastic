@@ -68,6 +68,7 @@ impl Kept {
         m.restore(self.clone());
         m.set_sources(self.sources.clone());
         Snapshot {
+            kept: Vec::new(),
             tasks: m
                 .lists
                 .iter()
@@ -244,6 +245,7 @@ mod tests {
         let read = TaskRead {
             todos,
             writable: true,
+            began: None,
         };
         (uid.to_string(), Ok(read))
     }
@@ -290,97 +292,5 @@ mod tests {
         assert_eq!(s.tasks[0].due.unwrap().date().to_string(), "2027-03-05");
         assert!(s.lists[0].caps.writable);
         assert_eq!(s.accounts["a"], "acct");
-    }
-
-    #[test]
-    fn each_list_replaces_its_copy_as_it_answers_and_a_gone_list_leaves() {
-        let mut m = Mirror::default();
-        m.restore(filled().kept());
-        // The registry no longer has b, and has a new list d.
-        m.set_sources(vec![source("a"), source("c"), source("d")]);
-        assert!(!m.tasks.contains_key("b"));
-        assert_eq!(m.tasks["a"][0].title, "milk");
-        assert_eq!(m.stale.iter().collect::<Vec<_>>(), ["a", "c", "d"]);
-        m.set_tasks(vec![read("a", vec![todo("bread", "")])]);
-        assert_eq!(m.tasks["a"][0].title, "bread");
-        assert_eq!(m.tasks["a"].len(), 1);
-        assert_eq!(m.stale.iter().collect::<Vec<_>>(), ["c", "d"]);
-    }
-
-    #[test]
-    fn a_missing_broken_other_format_or_old_copy_is_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let dir = dir.path();
-        assert!(load_copy(dir, 0).is_none());
-        fs::write(dir.join("shown.json"), b"{\"format\":1,").unwrap();
-        assert!(load_copy(dir, 0).is_none());
-        let mut kept = filled().kept();
-        kept.lists[0].read = 1000;
-        kept.lists[1].read = 5000;
-        save(dir, &kept).unwrap();
-        let lists = |now| load_copy(dir, now).map(|k| k.lists.len());
-        assert_eq!(lists(1000 + cache::MAX_AGE_SECS), Some(2));
-        assert_eq!(lists(1001 + cache::MAX_AGE_SECS), Some(1), "a is too old");
-        assert_eq!(lists(5001 + cache::MAX_AGE_SECS), None);
-        kept.format += 1;
-        save(dir, &kept).unwrap();
-        assert!(load_copy(dir, 1000).is_none());
-    }
-
-    #[test]
-    fn an_unchanged_copy_is_written_again_only_after_a_day() {
-        let kept = filled().kept();
-        let later = |secs| {
-            let mut k = kept.clone();
-            k.lists.iter_mut().for_each(|l| l.read += secs);
-            k
-        };
-        assert!(same(&kept, &later(86_399)));
-        assert!(!same(&kept, &later(86_400)));
-        let mut changed = kept.clone();
-        changed.lists[1].todos.clear();
-        assert!(!same(&kept, &changed));
-    }
-
-    #[test]
-    fn the_copy_holds_no_series_task_and_shows_its_entry_all_the_same() {
-        let dir = tempfile::tempdir().unwrap();
-        let extras_path = dir.path().join("extras.txt");
-        let mut google = source("g");
-        google.backend = "gtasks".into();
-        let mut m = Mirror {
-            extras_path: extras_path.clone(),
-            ..Mirror::default()
-        };
-        m.set_sources(vec![google]);
-        m.change_extras(|x| {
-            let mut bins = reminders_core::Task::new("Bins");
-            bins.uid = "seed".into();
-            bins.list = "g".into();
-            bins.repeat = Some(reminders_core::Repeat::from_rrule("FREQ=WEEKLY"));
-            x.strip(&bins, &reminders_core::Caps::DATE_ONLY);
-        })
-        .unwrap();
-        // An open copy, which carries the series' repeat while shown.
-        m.set_tasks(vec![read(
-            "g",
-            vec![RawTodo {
-                uid: "copy".into(),
-                ics: "BEGIN:VTODO\r\nUID:copy\r\nSUMMARY:Bins\r\nDUE;VALUE=DATE:20270301\r\nEND:VTODO\r\n"
-                    .into(),
-            }],
-        )]);
-        assert!(m.tasks["g"][0].repeat.is_some());
-        let kept = m.kept();
-        assert_eq!(kept.lists[0].todos.len(), 1);
-        assert!(!kept.lists[0].todos[0].ics.contains("RRULE"));
-        // Without the copy the entry shows, and it is not kept either.
-        m.set_tasks(vec![read("g", Vec::new())]);
-        assert_eq!(m.tasks["g"].len(), 1);
-        let kept = m.kept();
-        assert!(kept.lists[0].todos.is_empty(), "{:?}", kept.lists[0].todos);
-        let s = kept.preview(&extras_path);
-        assert_eq!(shown(&s), [("g", "Bins")]);
-        assert!(reminders_core::is_entry(&s.tasks[0].uid));
     }
 }

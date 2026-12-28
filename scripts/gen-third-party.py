@@ -21,7 +21,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUTPUT = os.path.join(ROOT, "THIRD-PARTY-LICENSES.md")
 LICENSE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|UNLICENSE|NOTICE)", re.I)
-OWN_CRATES = {"cosmic-ext-listastic", "eds-calendar", "reminders-core", "account-bar", "anchored", "mini-month"}
+OWN_CRATES = {"cosmic-ext-listastic", "cosmic-ext-new-id", "eds-calendar", "reminders-core", "account-bar", "anchored", "mini-month",
+              "cosmic-ext-parts", "cosmic-ext-new-id"}
 
 # Licenses whose terms allow linking into a GPL-3.0-or-later program. Permissive ones
 # need only their notice kept; MPL-2.0 files stay under MPL-2.0 (no changes are made to
@@ -184,7 +185,7 @@ def render():
            "source.\n",
            "Listastic itself is GPL-3.0-or-later. The icons in `res/` were drawn for Listastic. "
            "`iced_graphics` is built from `vendor/iced_graphics`, a copy of the crate from "
-           "libcosmic's iced fork with a small change to `src/damage.rs` (see `vendor/iced_graphics/PATCH.md`); "
+           "libcosmic's iced fork with small changes to `src/damage.rs` and `src/text/paragraph.rs` (see `vendor/iced_graphics/PATCH.md`); "
            "it is MIT, and its text and the Fira Sans font license are listed below.\n",
            *gpl_only_note(rows),
            "Fonts built into the program: Open Sans and Noto Sans Mono (license texts under `libcosmic`), Cantarell "

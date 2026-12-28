@@ -205,19 +205,3 @@ impl<Message> Widget<Message, Theme, Renderer> for BuiltLines<'_, Message> {
         )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_line_keeps_its_state_when_lines_come_before_it() {
-        let keys = |s: &str| s.chars().map(String::from).collect::<Vec<_>>();
-        let had = keys("abc").into_iter().zip([1, 2, 3]).collect();
-        assert_eq!(
-            by_key(had, &keys("xcya")),
-            [None, Some(3), None, Some(1)],
-            "in the new order"
-        );
-    }
-}

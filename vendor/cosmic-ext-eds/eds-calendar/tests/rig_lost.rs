@@ -6,13 +6,13 @@ mod common;
 use std::time::Duration;
 
 use common::ME;
-use common::edits::{KINDS, Kind::*};
+use common::edits::Kind::*;
 use common::edits::{
     Kind, answer, answers_within, edit, put, saved_as, send, shown, stored, title_and_hour, worker,
 };
-use common::gym::{Place, guests, gym, plain, remote};
+use common::gym::{Place, remote};
 use eds_calendar::ical::Reply;
-use eds_calendar::{Event, Handle, Op, Saved, Scope};
+use eds_calendar::{Handle, Op, Saved};
 
 /// Runs `f` for a kind of event on a server that answers with an ETag, or one that does not, for each of `cases`.
 fn each(cases: &[(Kind, bool)], f: impl Fn(&Place, Kind, &str)) {
@@ -59,50 +59,6 @@ fn settle(at: &Place) {
     });
 }
 
-/// The reads and lists stay behind for a while after a save. The second edit is sent with the first, or made from what
-/// the window shows then.
-#[test]
-fn a_title_stays_when_the_hour_is_changed_right_after_it() {
-    each(&LOOKED_FOR, |at, kind, what| {
-        let worker = worker(at);
-        let from = shown(at, &worker);
-        at.control("lag", Some("1.5 first"));
-        send(&worker, 1, edit(at, &from, 0, "New", ""));
-        assert_eq!(answers_to(&worker, 1), ok(&[1]), "{what}");
-        let now = shown(at, &worker);
-        assert_eq!(now.summary, "New", "{what}");
-        send(&worker, 2, edit(at, &now, 1, "New", ""));
-        assert_eq!(answers_to(&worker, 2), ok(&[2]), "{what}");
-        // Made from what the window showed before that.
-        send(&worker, 3, edit(at, &now, 0, "Newer", ""));
-        assert_eq!(answers_to(&worker, 3), ok(&[3]), "{what}");
-        assert_eq!(at.held("gym"), title_and_hour(kind, "Newer", 1), "{what}");
-        let later = answers_within(&worker, Duration::from_secs(2));
-        assert_eq!(later, [""; 0], "{what}");
-        settle(at);
-    });
-}
-
-/// After each write the server shows the event from before the first one for a while.
-#[test]
-fn edits_that_wait_together_stay_on_a_server_that_goes_back() {
-    each(&LOOKED_FOR, |at, kind, what| {
-        let worker = worker(at);
-        let from = shown(at, &worker);
-        at.control("lag", Some("1.5 base"));
-        send(&worker, 1, edit(at, &from, 1, "Gym", ""));
-        assert_eq!(answers_to(&worker, 1), ok(&[1]), "{what}");
-        let now = shown(at, &worker);
-        send(&worker, 2, edit(at, &now, 0, "New", ""));
-        send(&worker, 3, edit(at, &now, 1, "Gym", ""));
-        assert_eq!(answers_to(&worker, 3), ok(&[2, 3]), "{what}");
-        let later = answers_within(&worker, Duration::from_secs(2));
-        assert_eq!(later, [""; 0], "{what}");
-        assert_eq!(at.held("gym"), title_and_hour(kind, "New", 2), "{what}");
-        settle(at);
-    });
-}
-
 /// The same server for longer than anyone looks: both edits are said to be gone, and nothing is made from the old event.
 #[test]
 fn edits_on_a_server_that_stays_with_an_old_event_are_not_called_saved() {
@@ -122,29 +78,6 @@ fn edits_on_a_server_that_stays_with_an_old_event_are_not_called_saved() {
     assert_eq!(at.puts().len(), puts);
 }
 
-/// The server leaves the notes out and then refuses, so the event is as it was. The next edit is made at once.
-#[test]
-fn a_failed_save_that_left_nothing_does_not_hold_up_the_next_one() {
-    let at = remote();
-    at.control("noetag", Some(""));
-    put(&at, stored(WithDays));
-    let worker = worker(&at);
-    let from = shown(&at, &worker);
-    at.control("drop", Some("DESCRIPTION"));
-    at.control("allow", Some("1"));
-    send(&worker, 1, edit(&at, &from, 0, "Gym", "Bring a towel"));
-    assert!(answer(&worker).result.is_err());
-    at.control("allow", None);
-    at.control("drop", None);
-    assert_eq!(at.held("gym"), plain(&stored(WithDays)));
-    let asked = std::time::Instant::now();
-    send(&worker, 2, edit(&at, &from, 0, "New", ""));
-    assert_eq!(answers_to(&worker, 2), ok(&[2]));
-    let took = asked.elapsed();
-    assert!(took < Duration::from_secs(8), "after {took:?}");
-    assert_eq!(at.held("gym"), title_and_hour(WithDays, "New", 0));
-}
-
 #[test]
 fn what_the_server_leaves_out_of_a_save_is_said_and_the_rest_stays() {
     each(&LOOKED_FOR, |at, kind, what| {
@@ -152,93 +85,21 @@ fn what_the_server_leaves_out_of_a_save_is_said_and_the_rest_stays() {
         let from = shown(at, &worker);
         at.control("drop", Some("DESCRIPTION"));
         send(&worker, 1, edit(at, &from, 1, "New", "Bring a towel"));
-        let said = answers_within(&worker, Duration::from_secs(9));
+        let said = answers_within(&worker, Duration::from_secs(20));
         assert_eq!(said, ["1: partly-kept: notes"], "{what}");
         assert_eq!(at.held("gym"), title_and_hour(kind, "New", 1), "{what}");
         // Nothing else was in this one.
         let now = shown(at, &worker);
         send(&worker, 2, edit(at, &now, 0, "New", "Bring a towel"));
-        let said = answers_within(&worker, Duration::from_secs(18));
+        let said = answers_within(&worker, Duration::from_secs(30));
         assert_eq!(said.last().unwrap(), "2: not-kept", "{what}");
         at.control("drop", None);
         // The next edit is made from what is there, at once.
         send(&worker, 3, edit(at, &now, 0, "Newer", ""));
-        let said = answers_within(&worker, Duration::from_secs(3));
+        let said = answers_within(&worker, Duration::from_secs(12));
         assert_eq!(said, ok(&[3]), "{what}");
         assert_eq!(at.held("gym"), title_and_hour(kind, "Newer", 1), "{what}");
     });
-}
-
-#[test]
-fn an_alert_the_server_leaves_out_is_said() {
-    let at = remote();
-    at.control("noetag", Some(""));
-    put(&at, stored(Single));
-    let worker = worker(&at);
-    let from = shown(&at, &worker);
-    at.control("drop", Some("VALARM"));
-    let mut op = edit(&at, &from, 1, "Gym", "");
-    let Op::Modify { draft, .. } = &mut op else {
-        panic!("an edit")
-    };
-    draft.alarms = Some(vec![chrono::Duration::minutes(10)]);
-    send(&worker, 1, op);
-    let said = answers_within(&worker, Duration::from_secs(3));
-    assert_eq!(said, ["1: partly-kept: alerts"]);
-}
-
-#[test]
-fn what_the_server_leaves_out_of_a_new_event_is_said() {
-    let at = remote();
-    at.control("noetag", Some(""));
-    let worker = worker(&at);
-    let start = common::nd(2027, 3, 12, 12, 0);
-    let mut lunch = common::draft("Lunch", start, start + chrono::Duration::hours(1));
-    lunch.description = "Bring a towel".into();
-    let create = || Op::Create {
-        source: at.source.clone(),
-        draft: lunch.clone(),
-    };
-    send(&worker, 1, create());
-    assert_eq!(answers_to(&worker, 1), ok(&[1]));
-    at.control("drop", Some("DESCRIPTION"));
-    send(&worker, 2, create());
-    assert_eq!(answers_to(&worker, 2), ["2: partly-kept: notes"]);
-}
-
-/// Line breaks, blanks, composed letters, coded characters and lines of the server's own.
-#[test]
-fn a_server_that_writes_texts_its_own_way_is_not_reported() {
-    let all = KINDS.map(|kind| [(kind, true), (kind, false)]);
-    each(all.as_flattened(), |at, _, what| {
-        let worker = worker(at);
-        let from = shown(at, &worker);
-        at.control("titles", Some("nfc amp mark trim"));
-        let long = "a long line that has to be folded, with a comma; ".repeat(4);
-        let notes = format!("Bring a towel  \n\n{long}\nCafe\u{301} & bar ");
-        send(&worker, 1, edit(at, &from, 1, "Cafe\u{301} & bar ", &notes));
-        assert_eq!(answers_to(&worker, 1), ok(&[1]), "{what}");
-        let now = shown(at, &worker);
-        send(&worker, 2, edit(at, &now, 0, &now.summary, ""));
-        assert_eq!(answers_to(&worker, 2), ok(&[2]), "{what}");
-        let later = answers_within(&worker, Duration::from_secs(2));
-        assert_eq!(later, [""; 0], "{what}");
-        assert!(!at.held("gym").join("").contains("towel"), "{what}");
-        at.control("titles", None);
-    });
-}
-
-/// Another device writes right after the save: that is no field the server left out.
-#[test]
-fn a_text_another_device_takes_away_is_not_reported() {
-    let at = remote();
-    put(&at, stored(Single));
-    let worker = worker(&at);
-    let from = shown(&at, &worker);
-    at.control("after", Some("1|DESCRIPTION:Bring a towel\r\n=>"));
-    send(&worker, 1, edit(&at, &from, 1, "New", "Bring a towel"));
-    let said = answers_within(&worker, Duration::from_secs(3));
-    assert_eq!(said, ok(&[1]));
 }
 
 fn undo(at: &Place, saved: Option<Box<Saved>>) -> Op {
@@ -250,174 +111,18 @@ fn undo(at: &Place, saved: Option<Box<Saved>>) -> Op {
 
 #[test]
 fn an_undo_is_done_only_when_the_server_shows_it() {
-    each(&[(Single, false), (WithDays, false)], |at, kind, what| {
+    each(&[(Single, false), (WithDays, false)], |at, _, what| {
         let worker = worker(at);
         let from = shown(at, &worker);
         send(&worker, 1, edit(at, &from, 0, "New", ""));
         let saved = answer(&worker).saved;
-        at.control("lag", Some("2 first"));
-        send(&worker, 2, undo(at, saved));
-        // Made from the event as it is after the Undo.
-        send(&worker, 3, edit(at, &from, 1, "Gym", ""));
-        assert_eq!(answers_to(&worker, 3), ok(&[2, 3]), "{what}");
-        assert_eq!(at.held("gym"), title_and_hour(kind, "Gym", 1), "{what}");
-        settle(at);
-
-        let from = shown(at, &worker);
-        send(&worker, 4, edit(at, &from, 0, "New", ""));
-        let saved = answer(&worker).saved;
         at.control("lag", Some("60 first"));
-        send(&worker, 5, undo(at, saved));
+        send(&worker, 2, undo(at, saved));
         let undone = answer(&worker);
         assert!(undone.result.is_err(), "{what}: said to be undone");
         assert!(undone.saved.is_some(), "{what}: nothing to try again");
         settle(at);
     });
-}
-
-/// The answer that says which fields are missing, whether it is the first one or comes after an "ok".
-fn partly_kept(worker: &Handle, what: &str) -> Option<Box<Saved>> {
-    loop {
-        let a = answer(worker);
-        if a.result.is_err() {
-            assert_eq!(saved_as(&a.result), "partly-kept: notes", "{what}");
-            return a.saved;
-        }
-    }
-}
-
-/// The edit of `day` an hour later for `scope`, with a title and with notes that the server leaves out.
-fn with_notes(at: &Place, day: &Event, scope: Scope, title: &str) -> Op {
-    let mut op = edit(at, day, 1, title, "Bring a towel");
-    let Op::Modify { scope: of, .. } = &mut op else {
-        panic!("an edit")
-    };
-    *of = scope;
-    op
-}
-
-#[test]
-fn a_save_kept_in_part_can_be_undone_until_someone_else_writes() {
-    each(&[(WithDays, true)], |at, kind, what| {
-        let worker = worker(at);
-        let from = shown(at, &worker);
-        at.control("drop", Some("DESCRIPTION"));
-        // The second one splits the series at its second day.
-        let second = at.on("gym", 10);
-        for (id, scope, day) in [(1, Scope::All, &from), (3, Scope::Following, &second)] {
-            send(&worker, id, with_notes(at, day, scope, "New"));
-            let saved = partly_kept(&worker, &format!("{what}, {scope:?}"));
-            send(&worker, id + 1, undo(at, saved));
-            assert_eq!(answers_to(&worker, id + 1), ok(&[id + 1]), "{what}");
-            assert_eq!(at.held("gym"), title_and_hour(kind, "Gym", 0), "{what}");
-            assert_eq!(at.copies(), 1, "{what}, {scope:?}");
-        }
-        let from = shown(at, &worker);
-        send(&worker, 5, with_notes(at, &from, Scope::All, "Other"));
-        let saved = partly_kept(&worker, what);
-        at.control("drop", None);
-        let now = shown(at, &worker);
-        send(&worker, 6, edit(at, &now, 0, "Newer", ""));
-        assert_eq!(answers_to(&worker, 6), ok(&[6]), "{what}");
-        send(&worker, 7, undo(at, saved));
-        assert_eq!(answers_to(&worker, 7), ["7: changed"], "{what}");
-        assert_eq!(at.held("gym"), title_and_hour(kind, "Newer", 1), "{what}");
-    });
-}
-
-/// A server that answers without an ETag does not say which version is the save's.
-#[test]
-fn a_save_kept_in_part_has_no_undo_when_the_version_may_be_someone_elses() {
-    each(&[(Single, false), (WithDays, false)], |at, _, what| {
-        let worker = worker(at);
-        let from = shown(at, &worker);
-        at.control("drop", Some("DESCRIPTION"));
-        send(&worker, 1, with_notes(at, &from, Scope::All, "New"));
-        assert_eq!(partly_kept(&worker, what), None, "{what}");
-        at.control("drop", None);
-    });
-}
-
-/// Another device writes a title right after the save, before the event is looked at again.
-#[test]
-fn no_undo_of_a_save_kept_in_part_takes_away_what_another_device_wrote() {
-    // Which write the other device follows: the last one of the event, or of the series that is added.
-    let cases = [
-        (Single, Scope::All, false, 1),
-        (Series, Scope::All, false, 1),
-        (Series, Scope::Following, false, 1),
-        (WithDays, Scope::Following, true, 4),
-        (WithDays, Scope::Following, false, 4),
-        (WithDays, Scope::All, true, 8),
-    ];
-    for (kind, scope, etag, nth) in cases {
-        let what = format!("{kind:?}, {scope:?}, etag {etag}");
-        let at = remote();
-        if !etag {
-            at.control("noetag", Some(""));
-        }
-        put(&at, stored(kind));
-        let worker = worker(&at);
-        let day = match scope {
-            Scope::Following => at.on("gym", 10),
-            _ => shown(&at, &worker),
-        };
-        at.control("drop", Some("DESCRIPTION"));
-        at.control("after", Some(&format!("{nth}|SUMMARY:New=>SUMMARY:Phone")));
-        send(&worker, 1, with_notes(&at, &day, scope, "New"));
-        let mut saved = None;
-        let end = std::time::Instant::now() + Duration::from_secs(12);
-        while saved.is_none() && std::time::Instant::now() < end {
-            match worker.replies().try_recv() {
-                Ok(eds_calendar::Reply::Written { saved: s, .. }) => {
-                    saved = s.filter(|s| s.modified.is_some())
-                }
-                Ok(_) => {}
-                Err(_) => std::thread::sleep(Duration::from_millis(5)),
-            }
-        }
-        at.control("drop", None);
-        let phone = |at: &Place| {
-            let files = std::fs::read_dir(at.dir()).unwrap();
-            let files = files.map(|f| f.unwrap().path());
-            files
-                .filter(|p| p.extension().is_some_and(|e| e == "ics"))
-                .any(|p| {
-                    std::fs::read_to_string(p)
-                        .unwrap()
-                        .contains("SUMMARY:Phone")
-                })
-        };
-        assert!(phone(&at), "{what}");
-        if saved.is_some() {
-            send(&worker, 2, undo(&at, saved));
-            answers_to(&worker, 2);
-            assert!(phone(&at), "{what}");
-        }
-    }
-}
-
-/// The connection ends in the moment of the Undo. EDS keeps it, and writes it when the server is there again.
-#[test]
-fn an_undo_called_done_without_the_server_gets_there_later() {
-    for kind in KINDS {
-        let mut at = remote();
-        put(&at, stored(kind));
-        let worker = worker(&at);
-        let from = shown(&at, &worker);
-        send(&worker, 1, edit(&at, &from, 0, "New", ""));
-        let saved = answer(&worker).saved;
-        at.control("end", Some(""));
-        send(&worker, 2, undo(&at, saved));
-        assert_eq!(answers_to(&worker, 2), ok(&[2]), "{kind:?}");
-        assert_ne!(at.held("gym"), plain(&stored(kind)), "{kind:?}");
-        at.server.as_mut().unwrap().again();
-        common::wait("the Undo", || {
-            at.client.refresh(&at.source).unwrap();
-            (at.held("gym") == plain(&stored(kind))).then_some(())
-        });
-        assert_eq!(at.stored("gym"), plain(&stored(kind)), "{kind:?}");
-    }
 }
 
 /// Lines that make the user a guest of the event.
@@ -426,73 +131,6 @@ fn invited() -> String {
         "ORGANIZER:mailto:tomas@example.test\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:tomas@example.test\r\n\
 ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:{ME}\r\n"
     )
-}
-
-fn accepted(who: &str) -> Vec<String> {
-    let old = format!("ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:{ME}");
-    let new = format!("ATTENDEE;PARTSTAT=ACCEPTED:mailto:{ME}");
-    let all = gym("gym", who).join("\r\n");
-    plain(&[all.replace(&old, &new)])
-}
-
-/// Every PUT makes the server write to the others, so there are no more than before.
-#[test]
-fn an_answer_and_a_new_guest_are_written_again_after_a_refusal() {
-    let at = remote();
-    at.add("gym", &invited());
-    let puts = at.puts().len();
-    at.control("busy", Some("1 409 1"));
-    let answered = at
-        .client
-        .answer_event(&at.source, "gym", ME, Reply::Accepted);
-    assert_eq!(answered, Ok(()));
-    assert_eq!(at.held("gym"), accepted(&invited()));
-    assert_eq!(at.puts().len(), puts + 4);
-    at.remove("gym");
-
-    at.add("gym", &guests());
-    let puts = at.puts().len();
-    at.control("busy", Some("1 409 0"));
-    let everyone = ["lena@example.test".into(), "bo@example.test".into()];
-    let set = at.client.set_guests(&at.source, "gym", ME, &everyone);
-    assert_eq!(set, Ok(()));
-    assert_eq!(at.held("gym").join("").matches("mailto:bo@").count(), 1);
-    assert_eq!(at.puts().len(), puts + 1);
-}
-
-/// The server raises the numbers of all parts of the event with each write, and refuses a lower one.
-#[test]
-fn an_answer_has_the_sequence_the_server_holds_by_then() {
-    let at = remote();
-    let mut all = gym("gym", &invited());
-    all[2] = all[2].replace("SEQUENCE:5", "SEQUENCE:7");
-    put(&at, all);
-    at.control("spread", Some(""));
-    let answered = at
-        .client
-        .answer_event(&at.source, "gym", ME, Reply::Accepted);
-    assert_eq!(answered, Ok(()));
-    assert_eq!(at.held("gym"), accepted(&invited()));
-    assert!(!at.dir().join("refusals").exists());
-}
-
-/// Taking back what was written would tell the organizer again.
-#[test]
-fn an_answer_that_stops_half_way_is_completed_by_answering_again() {
-    let at = remote();
-    at.add("gym", &invited());
-    let puts = at.puts().len();
-    at.control("allow", Some("2"));
-    let answer = || {
-        at.client
-            .answer_event(&at.source, "gym", ME, Reply::Accepted)
-    };
-    answer().unwrap_err();
-    at.control("allow", None);
-    assert_eq!(at.puts().len(), puts + 2);
-    assert_eq!(answer(), Ok(()));
-    assert_eq!(at.held("gym"), accepted(&invited()));
-    assert_eq!(at.puts().len(), puts + 4);
 }
 
 /// An answer that the server does not show, and one that an edit follows at once.

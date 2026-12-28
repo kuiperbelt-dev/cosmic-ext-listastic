@@ -32,7 +32,7 @@ struct Kept {
     due: Option<NaiveDateTime>,
     repeat: Option<String>,
     priority: Option<Priority>,
-    notify: Option<u32>,
+    notify: Option<i32>,
     flagged: bool,
     section: Option<String>,
     order: Option<i64>,

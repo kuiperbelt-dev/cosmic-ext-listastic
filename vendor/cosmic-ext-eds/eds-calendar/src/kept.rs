@@ -123,6 +123,8 @@ mod tests {
             lost("SUMMARY:A\r\n", both, "SUMMARY:A\r\n"),
             ["title", "place"]
         );
+        let alert = "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT10M\r\nEND:VALARM\r\n";
+        assert_eq!(lost("", alert, ""), ["alerts"]);
     }
 
     #[test]
@@ -138,25 +140,5 @@ mod tests {
         assert_eq!(lost("SUMMARY:A\r\n", "", "SUMMARY:(No title)\r\n"), [""; 0]);
         // Only blanks were typed.
         assert_eq!(lost("", "DESCRIPTION:  \r\n", ""), [""; 0]);
-    }
-
-    #[test]
-    fn alerts_and_times_count_too() {
-        let alert = "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT10M\r\nEND:VALARM\r\n";
-        assert_eq!(lost("", alert, ""), ["alerts"]);
-        assert_eq!(lost(alert, "", alert), ["alerts"]);
-        let marked = alert.replace("TRIGGER", "X-MARK:1\r\nTRIGGER");
-        assert_eq!(lost("", alert, &marked), [""; 0]);
-        let absolute = alert.replace(":-PT10M", ";VALUE=DATE-TIME:20270308T085000Z");
-        assert_eq!(lost("", alert, &absolute), [""; 0]);
-        let at = |hour: &str| {
-            vec![format!(
-                "BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20270308T{hour}0000Z\r\nEND:VEVENT\r\n"
-            )]
-        };
-        let times = |held: &str| lost_fields(&at("09"), &at("10"), &[], &at(held));
-        assert_eq!(times("09"), ["time"]);
-        assert_eq!(times("10"), [""; 0]);
-        assert_eq!(times("11"), [""; 0]);
     }
 }

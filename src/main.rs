@@ -14,6 +14,7 @@ const USAGE: &str = "usage: cosmic-ext-listastic [--demo | --files] [--quick TEX
        cosmic-ext-listastic --version | --help";
 
 fn main() {
+    cosmic_ext_listastic::take_over();
     let args: Vec<String> = match std::env::args_os()
         .skip(1)
         .map(|a| a.into_string())

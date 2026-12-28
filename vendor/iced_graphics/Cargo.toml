@@ -1,4 +1,4 @@
-# iced_graphics from the libcosmic revision pinned in the root Cargo.toml, with one change in src/damage.rs
+# iced_graphics from the libcosmic revision in the root Cargo.lock, with one change in src/damage.rs
 # (see PATCH.md). The workspace inheritance of the original manifest is spelled out so the crate builds on its own.
 [package]
 name = "iced_graphics"

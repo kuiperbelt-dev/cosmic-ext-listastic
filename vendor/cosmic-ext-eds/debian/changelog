@@ -1,3 +1,12 @@
+cosmic-ext-alerts (0.1.1) unstable; urgency=medium
+
+  * New ID, dev.kuiperbelt.Alerts. The choice of who alerts stays.
+  * One snooze button, 10 minutes, and messages in plain words.
+  * Snoozing and dismissing from an app answer within a few seconds, also
+    while calendars are slow to respond.
+
+ -- Preston Brown <7024735+prestonbrown@users.noreply.github.com>  Mon, 28 Dec 2026 10:00:00 -0500
+
 cosmic-ext-alerts (0.1.0) unstable; urgency=medium
 
   * First version. Shows calendar and task alarms as COSMIC notifications.

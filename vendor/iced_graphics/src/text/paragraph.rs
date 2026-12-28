@@ -133,6 +133,7 @@ impl core::text::Paragraph for Paragraph {
         buffer.set_size(Some(text.bounds.width), Some(text.bounds.height));
 
         buffer.set_wrap(text::to_wrap(text.wrapping));
+        buffer.set_ellipsize(text::to_ellipsize(text.ellipsize));
 
         buffer.set_rich_text(
             text.content.iter().enumerate().map(|(i, span)| {
@@ -548,5 +549,31 @@ impl PartialEq for Weak {
             (Some(p1), Some(p2)) => p1 == p2,
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::text::{EllipsizeHeightLimit, LineHeight, Paragraph as _};
+
+    #[test]
+    fn spans_that_do_not_fit_end_in_an_ellipsis_within_the_width() {
+        let spans: [Span<'_, ()>; 2] =
+            [Span::new("Maximiliana "), Span::new("Featherstonehaugh")];
+        let p = Paragraph::with_spans(Text {
+            content: &spans[..],
+            bounds: Size::new(100.0, 30.0),
+            size: Pixels(14.0),
+            line_height: LineHeight::default(),
+            font: Font::default(),
+            align_x: Alignment::Default,
+            align_y: alignment::Vertical::Top,
+            shaping: Shaping::Advanced,
+            wrapping: Wrapping::None,
+            ellipsize: Ellipsize::End(EllipsizeHeightLimit::Lines(1)),
+        });
+        assert!(p.min_width() > 50.0, "something is drawn");
+        assert!(p.min_width() <= 100.0, "{} is too wide", p.min_width());
     }
 }

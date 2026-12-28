@@ -19,6 +19,8 @@ pub enum SmartList {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SectionKey {
     Overdue,
+    /// Due today with no time of day.
+    AnyTime,
     Morning,
     Afternoon,
     Tonight,
@@ -167,8 +169,7 @@ fn today_key(t: &Task, now: NaiveDateTime) -> SectionKey {
         return SectionKey::Overdue;
     }
     match due.time() {
-        // A date with no time sits with the afternoon, after the morning's timed items.
-        None => SectionKey::Afternoon,
+        None => SectionKey::AnyTime,
         Some(tm) if tm < NaiveTime::from_hms_opt(12, 0, 0).unwrap() => SectionKey::Morning,
         Some(tm) if tm < NaiveTime::from_hms_opt(18, 0, 0).unwrap() => SectionKey::Afternoon,
         Some(_) => SectionKey::Tonight,
@@ -184,6 +185,7 @@ pub fn smart_sections(list: SmartList, tasks: &[Task], now: NaiveDateTime) -> Ve
         SmartList::Today => {
             let order = [
                 SectionKey::Overdue,
+                SectionKey::AnyTime,
                 SectionKey::Morning,
                 SectionKey::Afternoon,
                 SectionKey::Tonight,
@@ -456,6 +458,7 @@ mod tests {
             keys,
             vec![
                 SectionKey::Overdue,
+                SectionKey::AnyTime,
                 SectionKey::Afternoon,
                 SectionKey::Tonight
             ]
@@ -464,9 +467,10 @@ mod tests {
             uids(&t, &s[0]),
             vec![("overdue-day", 0), ("overdue-time", 0)]
         );
-        assert_eq!(uids(&t, &s[1]), vec![("today-date", 0), ("afternoon", 0)]);
+        assert_eq!(uids(&t, &s[1]), vec![("today-date", 0)]);
+        assert_eq!(uids(&t, &s[2]), vec![("afternoon", 0)]);
         assert_eq!(
-            uids(&t, &s[2]),
+            uids(&t, &s[3]),
             vec![("early", 0), ("later-today", 0), ("morning-later", 0)]
         );
     }

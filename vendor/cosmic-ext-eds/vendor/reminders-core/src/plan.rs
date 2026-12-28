@@ -12,9 +12,8 @@ use crate::store::{Result, StoreError, TaskList, TaskStore};
 pub struct Planned<'a> {
     pub q: QuickAdd,
     /// The list it goes to: the typed `#list` when one matches, else the open list, else the default list.
+    /// A `#word` that names no writable list stays in the title.
     pub list: Option<&'a TaskList>,
-    /// False when a typed `#list` matches no writable list.
-    pub found: bool,
 }
 
 /// The list a reminder with no `#list` goes to: `open`, the list on screen, when it can be written, else the
@@ -36,38 +35,46 @@ pub fn plan<'a>(
     settings: &Settings,
     open: Option<&str>,
 ) -> Vec<Planned<'a>> {
+    plan_plain(text, &[], now, lists, settings, open)
+}
+
+/// `plan` with the phrases of `quick::parse_plain`.
+pub fn plan_plain<'a>(
+    text: &str,
+    plain: &[String],
+    now: NaiveDateTime,
+    lists: &'a [TaskList],
+    settings: &Settings,
+    open: Option<&str>,
+) -> Vec<Planned<'a>> {
     let writable: Vec<&TaskList> = lists.iter().filter(|l| l.caps.writable).collect();
     let names: Vec<String> = writable.iter().map(|l| l.name.clone()).collect();
-    quick::parse_batch(text, now)
+    quick::parse_batch_plain(text, now, plain)
         .into_iter()
-        .map(|q| match &q.list {
-            Some(typed) => match quick::match_lists(typed, &names).first() {
-                Some(&i) => Planned {
-                    list: Some(writable[i]),
-                    found: true,
-                    q,
-                },
-                None => Planned {
-                    list: None,
-                    found: false,
-                    q,
-                },
-            },
-            None => Planned {
-                list: target(lists, settings, open),
-                found: true,
-                q,
-            },
+        .map(|mut q| {
+            let typed = q
+                .list
+                .as_deref()
+                .and_then(|typed| quick::match_lists(typed, &names).first().copied());
+            let list = match typed {
+                Some(i) => Some(writable[i]),
+                None => {
+                    if q.list.is_some() {
+                        q.list_word_back();
+                    }
+                    target(lists, settings, open)
+                }
+            };
+            Planned { q, list }
         })
         .collect()
 }
 
-/// The reminder and its subtasks, filed in `list`. A typed time notifies when the list keeps a notify time
-/// (`can_notify`).
-pub fn reminders(q: &QuickAdd, list: &str, can_notify: bool) -> Vec<Task> {
+/// The reminder and its subtasks, filed in `list`. A typed time notifies.
+pub fn reminders(q: &QuickAdd, list: &str) -> Vec<Task> {
     let mut t = Task::new(&q.title);
     t.list = list.to_string();
-    t.set_due(q.due, can_notify);
+    t.set_due(q.due);
     t.repeat = q.repeat.clone();
     t.priority = q.priority;
     t.flagged = q.flagged;
@@ -90,7 +97,7 @@ pub struct Added {
 }
 
 /// Files every reminder in `text` into its list. Nothing is saved when the text is empty, a reminder has no
-/// title, a typed list matches none, or there is no list to save to.
+/// title or there is no list to save to.
 pub fn add(
     store: &mut dyn TaskStore,
     text: &str,
@@ -102,15 +109,12 @@ pub fn add(
     if planned.is_empty() || planned.iter().any(|p| p.q.title.is_empty()) {
         return Err(StoreError("nothing to add".into()));
     }
-    if planned.iter().any(|p| !p.found) {
-        return Err(StoreError("no list matches the # in the text".into()));
-    }
     let mut made = Vec::new();
     for p in &planned {
         let list = p
             .list
             .ok_or_else(|| StoreError("there is no list to save to".into()))?;
-        let all = reminders(&p.q, &list.id, list.caps.notify);
+        let all = reminders(&p.q, &list.id);
         made.push((all, list.name.clone()));
     }
     let mut out = Vec::new();
@@ -168,7 +172,6 @@ mod tests {
         let p = plan("buy milk", now(), &lists, &s, None);
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].list.map(|l| l.id.as_str()), Some("l2"));
-        assert!(p[0].found);
     }
 
     #[test]
@@ -179,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_list_overrides_the_default_and_an_unknown_one_is_not_found() {
+    fn a_typed_list_overrides_the_default_and_an_unknown_word_stays_in_the_title() {
         let lists = lists();
         let s = Settings {
             default_list: Some("l2".into()),
@@ -187,10 +190,13 @@ mod tests {
         };
         let p = plan("call mom #home", now(), &lists, &s, None);
         assert_eq!(p[0].list.map(|l| l.id.as_str()), Some("l1"));
-        let p = plan("call mom #nowhere", now(), &lists, &s, None);
-        assert!(!p[0].found && p[0].list.is_none());
-        let p = plan("call mom #shared", now(), &lists, &s, None);
-        assert!(!p[0].found, "a read-only list cannot be typed as a target");
+        assert_eq!(p[0].q.title, "call mom");
+        // A read-only list cannot be typed as a target either.
+        for text in ["Order part #4471 today", "call mom #shared"] {
+            let p = plan(text, now(), &lists, &s, None);
+            assert_eq!(p[0].list.map(|l| l.id.as_str()), Some("l2"));
+            assert_eq!(p[0].q.title, text.trim_end_matches(" today"));
+        }
     }
 
     #[test]
@@ -269,18 +275,13 @@ mod tests {
     #[test]
     fn add_saves_nothing_when_any_line_is_wrong() {
         let mut s = store();
-        for text in ["", "ok one\nbad #nowhere", "   "] {
+        for text in ["", "ok one\ntomorrow", "   "] {
             assert!(
                 add(&mut s, text, now(), &Settings::default()).is_err(),
                 "{text:?}"
             );
         }
         assert!(s.all_tasks().is_empty());
-        // The message goes to stderr, which is the log: it never repeats what was typed.
-        let Err(e) = add(&mut s, "x #nowhere", now(), &Settings::default()) else {
-            panic!("a missing list is an error")
-        };
-        assert_eq!(e.0, "no list matches the # in the text");
         let mut none = crate::store::MemoryStore::new();
         assert!(add(&mut none, "x", now(), &Settings::default()).is_err());
     }
@@ -295,7 +296,7 @@ mod tests {
             &Settings::default(),
             None,
         );
-        let t = reminders(&p[0].q, "l1", true);
+        let t = reminders(&p[0].q, "l1");
         assert_eq!(t.len(), 3);
         assert_eq!(t[0].title, "Trip");
         assert_eq!(t[1].parent.as_deref(), Some(t[0].uid.as_str()));

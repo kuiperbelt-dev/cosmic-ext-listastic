@@ -5,6 +5,7 @@ use account_bar::{Bar, slots};
 use cosmic::iced::{Alignment, Length};
 use cosmic::widget::{self, button, column, row, text, tooltip};
 use cosmic::{Element, theme};
+use eds_calendar::Trouble;
 use eds_calendar::health::State;
 use eds_calendar::sign_in::{Lists, Notice, SignIns};
 
@@ -17,7 +18,7 @@ const TIP_W: f32 = 280.0;
 
 /// Says the accounts tool is not installed and offers the command that installs it. The app never runs it.
 pub fn dialog(primary: widget::Id) -> Element<'static, Message> {
-    let command = eds_calendar::ACCOUNTS_INSTALL_COMMAND;
+    let command = eds_calendar::accounts_install_command();
     widget::dialog()
         .title(fl!("accounts-missing-title"))
         .body(fl!("accounts-missing-body"))
@@ -83,7 +84,11 @@ pub fn heading<'a>(name: String, trouble: Option<&State>, link: bool) -> Element
         let reason = match state {
             State::NeedsSignIn => fl!("account-needs-sign-in"),
             State::Unreachable => fl!("account-unreachable"),
-            State::Error(message) => fl!("account-error", message = message.as_str()),
+            State::Error(message) => match eds_calendar::trouble(message) {
+                Trouble::Full => fl!("account-error-full"),
+                Trouble::Denied => fl!("account-error-denied"),
+                Trouble::Other => fl!("account-error"),
+            },
             State::Fine => String::new(),
         };
         title = title.push(tooltip(

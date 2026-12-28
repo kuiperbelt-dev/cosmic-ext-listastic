@@ -4,12 +4,15 @@ use cosmic::app::Task;
 use cosmic::iced::Rectangle;
 use cosmic::iced::advanced::widget::operation::{Focusable, Outcome};
 use cosmic::iced::advanced::widget::{Id, Operation};
-use cosmic::iced::core::keyboard::{Key, Modifiers};
+use cosmic::iced::core::keyboard::{Key, Modifiers, key::Named};
 use cosmic::widget;
 use reminders_core::outline;
 use reminders_core::smart::{self, Section, SectionKey};
 use reminders_core::{Task as Reminder, is_entry};
 
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+
+use super::history::Kind;
 use super::{App, Message, Nav};
 use crate::fl;
 use crate::keys::{self, Command, Group};
@@ -72,6 +75,30 @@ pub const TEXT_FIELDS: [&str; 6] = [
     "detail-subtask",
 ];
 
+/// The words of a search, as [`has_words`] takes them.
+pub fn words(query: &str) -> Vec<String> {
+    fold(query).split_whitespace().map(str::to_string).collect()
+}
+
+/// Whether every word is in the reminder's title or notes.
+pub fn has_words(t: &Reminder, words: &[String]) -> bool {
+    if words.is_empty() {
+        return true;
+    }
+    let (title, notes) = (fold(&t.title), fold(&t.notes));
+    words
+        .iter()
+        .all(|w| title.contains(w.as_str()) || notes.contains(w.as_str()))
+}
+
+/// Text as search compares it: lowercase, without accents.
+fn fold(text: &str) -> String {
+    text.nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 impl App {
     fn is_text_field(&self, id: &Id) -> bool {
         [
@@ -88,15 +115,14 @@ impl App {
 
     /// The sections the open view shows, and whether rows carry their list name.
     pub fn view_sections(&self) -> (Vec<Section>, bool) {
-        let q = self.search.trim().to_lowercase();
-        if !q.is_empty() {
-            let rows: Vec<smart::Row> = (0..self.tasks.len())
-                .filter(|&i| {
-                    let t = &self.tasks[i];
-                    t.title.to_lowercase().contains(&q) || t.notes.to_lowercase().contains(&q)
-                })
+        let words = words(&self.search);
+        if !words.is_empty() {
+            let mut rows: Vec<smart::Row> = (0..self.tasks.len())
+                .filter(|&i| has_words(&self.tasks[i], &words))
                 .map(|index| smart::Row { index, depth: 0 })
                 .collect();
+            // Open ones first; the order is otherwise the tasks' own.
+            rows.sort_by_key(|r| self.tasks[r.index].completed.is_some());
             let s = if rows.is_empty() {
                 vec![]
             } else {
@@ -108,7 +134,12 @@ impl App {
             return (s, true);
         }
         match &self.nav {
-            Nav::Smart(s) => (smart::smart_sections(*s, &self.tasks, self.now), true),
+            // Its rows are not reminders of the lists.
+            Nav::Deleted => (Vec::new(), false),
+            Nav::Smart(s) => (
+                smart::smart_sections(*s, &self.tasks_in_view(), self.now),
+                true,
+            ),
             Nav::List(id) => {
                 let order = self
                     .list_of(id)
@@ -116,7 +147,7 @@ impl App {
                     .unwrap_or_default();
                 (
                     smart::list_sections(
-                        &self.tasks,
+                        &self.tasks_in_view(),
                         id,
                         self.completed_shown.contains(id),
                         &order,
@@ -128,6 +159,9 @@ impl App {
     }
 
     pub fn section_is_folded(&self, key: &SectionKey) -> bool {
+        if *key == SectionKey::Overdue {
+            return self.settings.overdue_folded;
+        }
         match (&self.nav, key) {
             (Nav::List(id), SectionKey::Named(n)) => {
                 self.settings.folded.contains(&(id.clone(), n.clone()))
@@ -260,10 +294,10 @@ impl App {
         self.edit_start(&new_uid)
     }
 
-    /// Removes a reminder and its subtasks.
-    pub fn delete_uid(&mut self, uid: &str) {
+    /// Removes a reminder and its subtasks. False when they stay, having said why if that is news.
+    pub fn delete_uid(&mut self, uid: &str) -> bool {
         if self.task_locked(uid) {
-            return;
+            return false;
         }
         let doomed: Vec<Reminder> = self
             .tasks
@@ -271,20 +305,25 @@ impl App {
             .filter(|x| x.uid == uid || x.parent.as_deref() == Some(uid))
             .cloned()
             .collect();
+        let Some(ids) = self.keep_deleted(&doomed) else {
+            return false;
+        };
         self.tasks
             .retain(|x| !doomed.iter().any(|d| d.uid == x.uid));
-        self.send_delete(&doomed);
+        self.send_delete(&doomed, ids);
         // A row left empty was never a reminder.
         if doomed
             .iter()
             .any(|d| !d.title.trim().is_empty() || !d.notes.is_empty())
         {
-            let undo = doomed.into_iter().map(|d| (d, None)).collect();
-            self.offer_undo(fl!("reminder-deleted"), undo);
+            let changes = doomed.into_iter().map(|d| (Some(d), None)).collect();
+            let step = self.history.record(Kind::Delete, changes);
+            self.offer_undo(fl!("reminder-deleted"), step);
         }
         if self.selected.as_deref() == Some(uid) {
             self.selected = None;
         }
+        true
     }
 
     /// Asks the window which field has focus, then handles the key as `ListKey`.
@@ -301,6 +340,20 @@ impl App {
                 focused,
             })
         })
+    }
+
+    /// Selects the first search result and takes the keyboard out of the search box.
+    pub fn search_first(&mut self) -> Task<Message> {
+        if self.search.is_empty() {
+            return Task::none();
+        }
+        let Some(first) = self.visible_uids().into_iter().next() else {
+            return Task::none();
+        };
+        self.set_selected(Some(first));
+        self.shows += 1;
+        // Focusing what no widget is unfocuses the one that had the keyboard.
+        cosmic::widget::text_input::focus(Id::new("search-results"))
     }
 
     pub fn list_key(&mut self, key: Key, mods: Modifiers, focused: Option<Id>) -> Task<Message> {
@@ -323,7 +376,14 @@ impl App {
             self.shows += 1;
             return self.focus_edit();
         }
-        if typing || self.quick.is_some() {
+        if typing {
+            // Down leaves the search box for what it found.
+            if focused.as_ref() == Some(&self.search_id)
+                && mods.is_empty()
+                && key == Key::Named(Named::ArrowDown)
+            {
+                return self.search_first();
+            }
             return Task::none();
         }
         match keys::command(Group::List, mods, &key) {
@@ -342,6 +402,12 @@ impl App {
                     self.check(&uid);
                 }
             }
+            Some(Command::Details) if self.selected_task().is_some() => {
+                return widget::text_input::focus(Id::new("detail-title"));
+            }
+            Some(Command::Undo) => self.undo(None),
+            Some(Command::Redo) => self.redo(),
+            Some(Command::Copy) => return self.copy_selected(),
             Some(Command::Delete) => self.delete_selected(),
             Some(Command::EditTitle) => {
                 if let Some(uid) = self.selected.clone() {
@@ -532,9 +598,28 @@ impl App {
             }
             self.known.insert(m.uid.clone(), m.clone());
         }
+        let changes = pairs
+            .iter()
+            .map(|(m, k)| (Some(k.clone()), Some(m.clone())))
+            .collect();
+        let step = self.history.record(Kind::Move, changes);
+        if let Some(name) = self.list_of(target).map(|l| l.name.clone()) {
+            self.offer_undo(fl!("reminder-moved", name = name), step);
+        }
+        if let Some(open) = self.selected.clone()
+            && pairs.iter().any(|(m, _)| m.uid == open)
+            && !self.visible_uids().contains(&open)
+        {
+            self.set_selected(None);
+        }
         self.worker.submit(What::Move, move |s| {
             each(&pairs, |(m, k)| s.move_task(m, k))
         });
+    }
+
+    pub fn overdue_fold(&mut self) {
+        self.settings.overdue_folded = !self.settings.overdue_folded;
+        self.save_settings();
     }
 
     pub fn section_fold(&mut self, name: String) {

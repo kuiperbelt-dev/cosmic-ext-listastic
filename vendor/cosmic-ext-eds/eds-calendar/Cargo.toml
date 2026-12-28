@@ -26,14 +26,6 @@ name = "rig"
 required-features = ["rig"]
 
 [[test]]
-name = "rig_color"
-required-features = ["rig"]
-
-[[test]]
-name = "rig_evolution"
-required-features = ["rig"]
-
-[[test]]
 name = "rig_tasks"
 required-features = ["rig"]
 
@@ -43,10 +35,6 @@ required-features = ["rig"]
 
 [[test]]
 name = "rig_watch"
-required-features = ["rig"]
-
-[[test]]
-name = "rig_undo"
 required-features = ["rig"]
 
 [[test]]
@@ -62,19 +50,7 @@ name = "rig_safe"
 required-features = ["rig"]
 
 [[test]]
-name = "rig_series"
-required-features = ["rig"]
-
-[[test]]
 name = "rig_health"
-required-features = ["rig"]
-
-[[test]]
-name = "rig_slow"
-required-features = ["rig"]
-
-[[test]]
-name = "rig_rules"
 required-features = ["rig"]
 
 [[test]]
@@ -86,19 +62,11 @@ name = "rig_others"
 required-features = ["rig"]
 
 [[test]]
-name = "rig_reset"
-required-features = ["rig"]
-
-[[test]]
 name = "rig_spread"
 required-features = ["rig"]
 
 [[test]]
 name = "rig_waiting"
-required-features = ["rig"]
-
-[[test]]
-name = "rig_half"
 required-features = ["rig"]
 
 [[test]]

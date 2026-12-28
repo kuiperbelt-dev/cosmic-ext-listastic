@@ -11,4 +11,4 @@ description = "A small month to look at and pick a day from, the same in every a
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false }
 
-# Built by each app that uses it, so its tests run from an app that vendors it (`cargo test -p mini-month`).
+# Built by each app that uses it.

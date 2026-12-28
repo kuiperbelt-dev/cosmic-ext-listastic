@@ -39,6 +39,29 @@ pub struct QuickAdd {
     /// Other lines after the first.
     pub notes: String,
     pub parts: Vec<Part>,
+    /// A date was typed that no calendar has, such as "feb 30". Its words are in the title.
+    pub bad_date: bool,
+    /// The line the parts are ranges of.
+    line: String,
+}
+
+impl QuickAdd {
+    /// Makes a `#word` that names no list part of the title again.
+    pub(crate) fn list_word_back(&mut self) {
+        self.list = None;
+        self.parts.retain(|p| p.kind != PartKind::List);
+        self.title = title_of(&self.line, &self.parts);
+    }
+}
+
+/// The words of `line` that no part took.
+fn title_of(line: &str, parts: &[Part]) -> String {
+    split_words(line)
+        .into_iter()
+        .filter(|w| !parts.iter().any(|p| p.range.contains(&w.range.start)))
+        .map(|w| &line[w.range])
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A date typed on its own ("dec 31", "friday", "in 3 days"). `None` when no date is recognized.
@@ -238,6 +261,16 @@ fn next_month_day(today: NaiveDate, n: u32) -> Option<NaiveDate> {
     }
 }
 
+/// The last `day` of the month `in_it` is in.
+fn last_of_month(in_it: NaiveDate, day: Weekday) -> Option<NaiveDate> {
+    let next = in_it
+        .with_day(1)?
+        .checked_add_months(chrono::Months::new(1))?;
+    (1..=7)
+        .map(|back| next - Duration::days(back))
+        .find(|d| d.weekday() == day)
+}
+
 /// Day names in a row, also with commas and "and": the words used and the days.
 fn days_at(w: &[Word], i: usize) -> Option<(usize, Vec<Weekday>)> {
     let day = |k: usize| {
@@ -342,6 +375,93 @@ fn stands_as_date(w: &[Word], i: usize) -> bool {
     ends_phrase(w, i + 1)
 }
 
+/// Words that can follow a day or an hour in the middle of a sentence. Any other word there is what the day
+/// or the number belongs to, as in "Sunday school" and "at 3 stores".
+fn carries_on(word: &str) -> bool {
+    matches!(
+        word,
+        "with"
+            | "for"
+            | "to"
+            | "about"
+            | "and"
+            | "or"
+            | "at"
+            | "in"
+            | "on"
+            | "from"
+            | "before"
+            | "after"
+            | "then"
+            | "sharp"
+            | "please"
+            | "afternoon"
+            | "night"
+            | "lunch"
+    )
+}
+
+/// Whether the day name at `i`, in the middle of a line, is a word of a name.
+fn part_of_a_name(w: &[Word], i: usize) -> bool {
+    i > 0
+        && weekday_of(&w[i].lower).is_some()
+        && !stands_as_date(w, i)
+        && !w.get(i + 1).is_some_and(|next| carries_on(&next.lower))
+}
+
+/// Whether the number before word `i`, typed after "at" in the middle of a line, counts what follows.
+fn counts_something(w: &[Word], i: usize, now: NaiveDateTime, order: DateOrder) -> bool {
+    i > 2
+        && !ends_phrase(w, i)
+        && date_at_in(w, i, now, order).is_none()
+        && !w.get(i).is_some_and(|next| carries_on(&next.lower))
+}
+
+/// Whether a date written at word `i` is one no calendar has: "feb 30", "2/30", "2027-02-29".
+fn impossible_date(w: &[Word], i: usize, today: NaiveDate, order: DateOrder) -> bool {
+    let first = w[i].lower.as_str();
+    if month_of(first).is_some() {
+        let day = w
+            .get(i + 1)
+            .and_then(|d| number(d.lower.trim_end_matches(',')));
+        return day.is_some_and(|d| (29..=31).contains(&d))
+            && named_month_at(w, i, today).is_none();
+    }
+    if let Some((y, m, d)) = iso(first) {
+        return NaiveDate::from_ymd_opt(y, m, d).is_none();
+    }
+    let Some((a, b)) = first.split_once('/') else {
+        return false;
+    };
+    let (Some(a), Some(b)) = (number(a), number(b)) else {
+        return false;
+    };
+    let (m, d) = match order {
+        DateOrder::MonthDay => (a, b),
+        DateOrder::DayMonth => (b, a),
+    };
+    (1..=12).contains(&m) && (29..=31).contains(&d) && month_day(today, m, d, None).is_none()
+}
+
+/// The year, month and day of a date written "2027-04-15".
+fn iso(word: &str) -> Option<(i32, u32, u32)> {
+    let mut parts = word.split('-');
+    let (y, m, d) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() || y.len() != 4 || m.len() > 2 || d.len() > 2 {
+        return None;
+    }
+    Some((number(y)? as i32, number(m)?, number(d)?))
+}
+
+/// "one" to "twelve" as numbers.
+fn count_word(word: &str) -> Option<i64> {
+    const WORDS: [&str; 12] = [
+        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+        "twelve",
+    ];
+    WORDS.iter().position(|w| *w == word).map(|i| i as i64 + 1)
+}
+
 /// Day `d` of month `m` in the year typed, or the next one from today.
 fn month_day(today: NaiveDate, m: u32, d: u32, year: Option<i32>) -> Option<NaiveDate> {
     if let Some(y) = year {
@@ -402,7 +522,16 @@ fn date_at_in(
     match first {
         "today" => return Some((1, DateHit::Date(today))),
         "tonight" => return Some((1, DateHit::Evening(today))),
-        "tomorrow" => return Some((1, DateHit::Date(today + Duration::days(1)))),
+        "tomorrow" | "tomorow" | "tommorow" | "tommorrow" | "tmrw" | "tmr" => {
+            return Some((1, DateHit::Date(today + Duration::days(1))));
+        }
+        "this" if word(1) == Some("weekend") => {
+            let day = match today.weekday() {
+                Weekday::Sat | Weekday::Sun => today,
+                _ => next_weekday(today, Weekday::Sat),
+            };
+            return Some((2, DateHit::Date(day)));
+        }
         "next" if word(1) == Some("week") => {
             let ahead = 7 - today.weekday().num_days_from_monday() as i64;
             return Some((2, DateHit::Date(today + Duration::days(ahead))));
@@ -414,7 +543,7 @@ fn date_at_in(
         "in" => {
             let n = match word(1)? {
                 "a" | "an" => 1,
-                n => number(n)? as i64,
+                n => count_word(n).or_else(|| number(n).map(i64::from))?,
             };
             let unit = word(2)?;
             let minute = now
@@ -444,6 +573,9 @@ fn date_at_in(
     }
     if let Some((n, date)) = named_month_at(w, i, today) {
         return Some((n, DateHit::Date(date)));
+    }
+    if let Some((y, m, d)) = iso(first) {
+        return Some((1, DateHit::Date(NaiveDate::from_ymd_opt(y, m, d)?)));
     }
     if first.contains('/') {
         let parts: Vec<&str> = first.split('/').collect();
@@ -572,14 +704,37 @@ pub(crate) fn time_at(w: &[Word], i: usize, bare_ok: bool) -> Option<(usize, Nai
         let (t, _) = time_word(&format!("{w0}{}", if pm { "pm" } else { "am" }), false)?;
         return Some((skip + 2, t, false));
     }
+    // "3p" reads anywhere; "3a" only after "at" or a date, since "apt 3a" is a place.
+    let short = w0.strip_suffix('p').map(|b| (b, "pm")).or_else(|| {
+        let after = bare_ok;
+        w0.strip_suffix('a').filter(|_| after).map(|b| (b, "am"))
+    });
+    if let Some((body, half)) = short
+        && body.starts_with(|c: char| c.is_ascii_digit())
+        && let Some((t, _)) = time_word(&format!("{body}{half}"), false)
+    {
+        return Some((skip + 1, t, false));
+    }
     let (t, bare) = time_word(w0, bare_ok)?;
     Some((skip + 1, t, bare))
+}
+
+/// "8am and 8pm" at word `i`: two times, which one reminder cannot have. The words they take.
+fn two_times_at(w: &[Word], i: usize) -> Option<usize> {
+    let (n, ..) = time_at(w, i, false)?;
+    let joined = w
+        .get(i + n)
+        .is_some_and(|x| matches!(x.lower.as_str(), "and" | "&"));
+    let (m, ..) = time_at(w, i + n + 1, false).filter(|_| joined)?;
+    Some(n + 1 + m)
 }
 
 pub(crate) enum RepeatStart {
     Today,
     Days(Vec<Weekday>),
     Weekdays,
+    /// The month's last such day.
+    LastOfMonth(Weekday),
 }
 
 /// Whether "every month" or "monthly" stands right before word `i`.
@@ -621,7 +776,18 @@ pub(crate) fn repeat_at(w: &[Word], i: usize) -> Option<(usize, Repeat, RepeatSt
                 _ => (1, 1),
             };
             let next = word(skip)?;
-            if let Some(f) = unit(next) {
+            if next == "last"
+                && interval == 1
+                && let Some(day) = word(skip + 1).and_then(weekday_of)
+            {
+                let code = &Repeat::on_days(&[day]).rrule().to_string();
+                let code = code.rsplit('=').next().unwrap_or_default();
+                let rule = format!("FREQ=MONTHLY;BYDAY=-1{code}");
+                (
+                    skip + 2,
+                    (Repeat::from_rrule(&rule), RepeatStart::LastOfMonth(day)),
+                )
+            } else if let Some(f) = unit(next) {
                 (skip + 1, every(f, interval))
             } else if matches!(next, "weekday" | "weekdays") && interval == 1 {
                 (2, (Repeat::weekdays(), RepeatStart::Weekdays))
@@ -734,6 +900,13 @@ impl Found {
                     }
                     date = Some(d);
                 }
+                Some(RepeatStart::LastOfMonth(day)) => {
+                    date = last_of_month(today, day)
+                        .filter(|d| *d > today)
+                        .or_else(|| {
+                            last_of_month(today.checked_add_months(chrono::Months::new(1))?, day)
+                        })
+                }
                 Some(RepeatStart::Today) => {
                     date = Some(today);
                     tomorrow_if_passed = time.is_some();
@@ -763,10 +936,44 @@ pub fn parse(text: &str, now: NaiveDateTime) -> QuickAdd {
 
 /// Like `parse`, with dates such as 3/4 read in the given order.
 pub fn parse_in(text: &str, now: NaiveDateTime, order: DateOrder) -> QuickAdd {
+    read(text, now, order, &[])
+}
+
+/// Like `parse`, leaving each of the `plain` phrases, given in lowercase, as words of the title.
+pub fn parse_plain(text: &str, now: NaiveDateTime, plain: &[String]) -> QuickAdd {
+    read(text, now, date_order(), plain)
+}
+
+/// Makes the words of every `plain` phrase ones that nothing is read from.
+fn mask(w: &mut [Word], plain: &[String]) {
+    for phrase in plain {
+        let phrase: Vec<&str> = phrase.split_whitespace().collect();
+        if phrase.is_empty() {
+            continue;
+        }
+        let mut i = 0;
+        while i + phrase.len() <= w.len() {
+            if w[i..i + phrase.len()]
+                .iter()
+                .map(|x| x.lower.as_str())
+                .eq(phrase.iter().copied())
+            {
+                for x in &mut w[i..i + phrase.len()] {
+                    x.lower.insert(0, '\u{1}');
+                }
+                i += phrase.len();
+            } else {
+                i += 1;
+            }
+        }
+    }
+}
+
+fn read(text: &str, now: NaiveDateTime, order: DateOrder, plain: &[String]) -> QuickAdd {
     let mut lines = text.split('\n');
     let first = lines.next().unwrap_or("").trim_end_matches('\r');
-    let w = split_words(first);
-    let mut used = vec![false; w.len()];
+    let mut w = split_words(first);
+    mask(&mut w, plain);
     let mut out = QuickAdd::default();
     let mut found = Found::default();
     let mut last_date_end = usize::MAX;
@@ -774,10 +981,7 @@ pub fn parse_in(text: &str, now: NaiveDateTime, order: DateOrder) -> QuickAdd {
     let mut i = 0;
     while i < w.len() {
         let text_i = w[i].lower.as_str();
-        let take = |n: usize, kind: PartKind, used: &mut Vec<bool>, parts: &mut Vec<Part>| {
-            for u in &mut used[i..i + n] {
-                *u = true;
-            }
+        let take = |n: usize, kind: PartKind, parts: &mut Vec<Part>| {
             parts.push(Part {
                 range: w[i].range.start..w[i + n - 1].range.end,
                 kind,
@@ -790,19 +994,19 @@ pub fn parse_in(text: &str, now: NaiveDateTime, order: DateOrder) -> QuickAdd {
                 _ => Priority::High,
             };
             priority_set = true;
-            take(1, PartKind::Priority, &mut used, &mut out.parts);
+            take(1, PartKind::Priority, &mut out.parts);
             i += 1;
             continue;
         }
         if !out.flagged && text_i == "*" {
             out.flagged = true;
-            take(1, PartKind::Flag, &mut used, &mut out.parts);
+            take(1, PartKind::Flag, &mut out.parts);
             i += 1;
             continue;
         }
         if out.list.is_none() && text_i.len() > 1 && text_i.starts_with('#') {
             out.list = Some(first[w[i].range.start + 1..w[i].range.end].to_string());
-            take(1, PartKind::List, &mut used, &mut out.parts);
+            take(1, PartKind::List, &mut out.parts);
             i += 1;
             continue;
         }
@@ -811,7 +1015,7 @@ pub fn parse_in(text: &str, now: NaiveDateTime, order: DateOrder) -> QuickAdd {
             if let Some(r) = weekly_on(&days, out.repeat.as_ref()) {
                 out.repeat = Some(r);
                 found.repeat_start = Some(RepeatStart::Days(days));
-                take(n, PartKind::Repeat, &mut used, &mut out.parts);
+                take(n, PartKind::Repeat, &mut out.parts);
             }
             i += n;
             continue;
@@ -821,18 +1025,23 @@ pub fn parse_in(text: &str, now: NaiveDateTime, order: DateOrder) -> QuickAdd {
         {
             out.repeat = Some(r);
             found.repeat_start = Some(start);
-            take(n, PartKind::Repeat, &mut used, &mut out.parts);
+            take(n, PartKind::Repeat, &mut out.parts);
             i += n;
             continue;
         }
         if found.date.is_none()
             && found.moment.is_none()
             && let Some((n, hit)) = date_at_in(&w, i, now, order)
+            && !(n == 1 && part_of_a_name(&w, i))
         {
             found.date_hit(hit);
-            take(n, PartKind::Date, &mut used, &mut out.parts);
+            take(n, PartKind::Date, &mut out.parts);
             i += n;
             last_date_end = i;
+            continue;
+        }
+        if let Some(n) = two_times_at(&w, i) {
+            i += n;
             continue;
         }
         if found.time.is_none()
@@ -840,31 +1049,31 @@ pub fn parse_in(text: &str, now: NaiveDateTime, order: DateOrder) -> QuickAdd {
             && let Some((n, t)) = range_at(&w, i)
         {
             found.time = Some((t, false));
-            take(n, PartKind::Time, &mut used, &mut out.parts);
+            take(n, PartKind::Time, &mut out.parts);
             i += n;
             continue;
         }
         if found.time.is_none()
             && found.moment.is_none()
             && let Some((n, t, bare)) = time_at(&w, i, i == last_date_end)
+            && !(bare
+                && text_i == "at"
+                && i != last_date_end
+                && counts_something(&w, i + n, now, order))
         {
             found.time = Some((t, bare));
-            take(n, PartKind::Time, &mut used, &mut out.parts);
+            take(n, PartKind::Time, &mut out.parts);
             i += n;
             continue;
         }
+        out.bad_date |= found.date.is_none() && impossible_date(&w, i, now.date(), order);
         i += 1;
     }
 
     found.on_month_day(&mut out.repeat);
     out.due = found.due(now);
-    out.title = w
-        .iter()
-        .zip(&used)
-        .filter(|(_, u)| !**u)
-        .map(|(x, _)| &first[x.range.clone()])
-        .collect::<Vec<_>>()
-        .join(" ");
+    out.title = title_of(first, &out.parts);
+    out.line = first.to_string();
     let mut notes: Vec<&str> = Vec::new();
     for line in lines {
         let line = line.trim();
@@ -893,25 +1102,35 @@ fn one_task_per_line(text: &str) -> bool {
 /// What the text will add: one task per line for a pasted list, otherwise the one task `parse` reads
 /// (a title with its subtasks and notes).
 pub fn parse_batch(text: &str, now: NaiveDateTime) -> Vec<QuickAdd> {
+    parse_batch_plain(text, now, &[])
+}
+
+/// `parse_batch` with the phrases of `parse_plain`.
+pub fn parse_batch_plain(text: &str, now: NaiveDateTime, plain: &[String]) -> Vec<QuickAdd> {
     if one_task_per_line(text) {
         text.lines()
             .filter(|l| !l.trim().is_empty())
-            .map(|l| parse(l, now))
+            .map(|l| parse_plain(l, now, plain))
             .collect()
     } else {
-        vec![parse(text, now)]
+        vec![parse_plain(text, now, plain)]
     }
 }
 
 /// The recognized parts of each line of the text, with byte ranges inside that line. Lines that are
 /// subtasks or notes of the first line have none.
 pub fn line_parts(text: &str, now: NaiveDateTime) -> Vec<Vec<Part>> {
+    line_parts_plain(text, now, &[])
+}
+
+/// `line_parts` with the phrases of `parse_plain`.
+pub fn line_parts_plain(text: &str, now: NaiveDateTime, plain: &[String]) -> Vec<Vec<Part>> {
     let per_line = one_task_per_line(text);
     text.split('\n')
         .enumerate()
         .map(|(i, l)| {
             if i == 0 || per_line {
-                parse(l, now).parts
+                parse_plain(l, now, plain).parts
             } else {
                 Vec::new()
             }
@@ -1661,5 +1880,103 @@ mod tests {
         let one = line_parts("a tomorrow\n- b !", now());
         assert_eq!(one[0].len(), 1);
         assert!(one[1].is_empty());
+    }
+
+    #[test]
+    fn a_number_or_a_day_name_inside_a_sentence_stays_a_word() {
+        for text in [
+            "Buy 2 lbs flour at 3 stores",
+            "Call Sunday school teacher",
+            "email the friday report to Sam",
+        ] {
+            let q = p(text);
+            assert_eq!((q.title.as_str(), q.due), (text, None));
+        }
+        // What stands where a date or an hour would is still one. Today is Monday Dec 21.
+        let due = |s: &str| p(s).due;
+        assert_eq!(due("meet at 3 with Bob"), Some(time(2026, 12, 21, 15, 0)));
+        assert_eq!(due("meet Bob at 3"), Some(time(2026, 12, 21, 15, 0)));
+        assert_eq!(
+            due("tomorrow at 9 call mom"),
+            Some(time(2026, 12, 22, 9, 0))
+        );
+        assert_eq!(
+            due("call mom friday about the car"),
+            Some(day(2026, 12, 25))
+        );
+        assert_eq!(due("friday call mom"), Some(day(2026, 12, 25)));
+        assert_eq!(due("gym friday night"), Some(day(2026, 12, 25)));
+        assert_eq!(
+            due("call mom friday at 5pm"),
+            Some(time(2026, 12, 25, 17, 0))
+        );
+    }
+
+    #[test]
+    fn typos_short_times_and_the_weekend_are_read() {
+        // Today is Monday Dec 21, 2 PM.
+        let q = p("Call mom tomorow 9am");
+        assert_eq!(
+            (q.title.as_str(), q.due),
+            ("Call mom", Some(time(2026, 12, 22, 9, 0)))
+        );
+        assert_eq!(p("x this weekend").due, Some(day(2026, 12, 26)));
+        assert_eq!(p("x 3p").due, Some(time(2026, 12, 21, 15, 0)));
+        assert_eq!(p("x tomorrow 3a").due, Some(time(2026, 12, 22, 3, 0)));
+        let q = p("fix apt 3a");
+        assert_eq!((q.title.as_str(), q.due), ("fix apt 3a", None));
+    }
+
+    #[test]
+    fn every_last_friday_repeats_on_the_months_last_one() {
+        let q = p("pay bill every last friday");
+        assert_eq!(q.title, "pay bill");
+        assert_eq!(q.repeat.unwrap().rrule(), "FREQ=MONTHLY;BYDAY=-1FR");
+        assert_eq!(q.due, Some(day(2026, 12, 25)));
+        // On the last one itself, the next month's.
+        let q = parse("x every last monday", at(2026, 12, 28, 14, 0));
+        assert_eq!(q.due, Some(day(2027, 1, 25)));
+    }
+
+    #[test]
+    fn a_phrase_made_plain_stays_in_the_title() {
+        let plain = ["next friday".to_string(), "3".to_string()];
+        let q = parse_plain("Watch Next Friday at 3 tomorrow", now(), &plain);
+        assert_eq!(q.title, "Watch Next Friday at 3");
+        assert_eq!(q.due, Some(day(2026, 12, 22)));
+        assert_eq!(q.parts.len(), 1);
+    }
+
+    #[test]
+    fn two_times_are_left_as_words() {
+        let q = p("pills every day at 8am and 8pm");
+        assert_eq!(q.title, "pills at 8am and 8pm");
+        assert_eq!(q.due, Some(day(2026, 12, 21)));
+        assert!(q.repeat.is_some());
+    }
+
+    #[test]
+    fn counts_in_words_and_year_first_dates_are_read() {
+        assert_eq!(p("call in two weeks").due, Some(day(2027, 1, 4)));
+        assert_eq!(p("call in three days").due, Some(day(2026, 12, 24)));
+        assert_eq!(p("taxes 2027-04-15").due, Some(day(2027, 4, 15)));
+        assert_eq!(p("taxes by 2027-04-15").title, "taxes");
+    }
+
+    #[test]
+    fn a_date_no_calendar_has_is_said_to_be_one() {
+        for text in ["dentist feb 30", "rent apr 31", "x 2/30", "x 2027-02-29"] {
+            let q = p(text);
+            assert!(q.bad_date, "{text}");
+            assert_eq!((q.title.as_str(), q.due), (text, None));
+        }
+        for text in [
+            "dentist feb 28",
+            "monitor 24/7",
+            "may 50 people come",
+            "march on",
+        ] {
+            assert!(!p(text).bad_date, "{text}");
+        }
     }
 }

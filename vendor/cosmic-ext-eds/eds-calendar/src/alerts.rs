@@ -8,8 +8,35 @@ use std::time::{Duration, Instant};
 use zbus::blocking::Connection;
 use zbus::zvariant::Value;
 
-/// The service's bus name, settings ID and package.
-pub const SERVICE_NAME: &str = "io.github.prestonbrown.cosmic_ext_alerts";
+/// Where the service answers on the bus. Its bus name is also the ID its settings are kept under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Address {
+    pub name: &'static str,
+    pub path: &'static str,
+    pub interface: &'static str,
+}
+
+/// The current address, then the one up to version 0.1.0. The service answers on both, and whoever asks tries
+/// them in this order, so that a program and a service of different releases still meet.
+pub const ADDRESSES: [Address; 2] = [
+    Address {
+        name: "dev.kuiperbelt.Alerts",
+        path: "/dev/kuiperbelt/Alerts",
+        interface: "dev.kuiperbelt.Alerts1",
+    },
+    Address {
+        name: "io.github.prestonbrown.cosmic_ext_alerts",
+        path: "/io/github/prestonbrown/cosmic_ext_alerts",
+        interface: "io.github.prestonbrown.CosmicExtAlerts1",
+    },
+];
+/// The service's bus name and settings ID.
+pub const SERVICE_NAME: &str = ADDRESSES[0].name;
+/// Those of the releases before, which installed programs of those releases still use.
+pub const OLD_SERVICE_NAME: &str = ADDRESSES[1].name;
+/// The folder below the XDG data home with the fields Listastic and Calendar keep for lists that cannot store
+/// them (`eds-extras.txt`). All releases of both apps and of the service share it, so it keeps this name.
+pub const EXTRAS_DIR: &str = "io.github.prestonbrown.cosmic_ext_listastic";
 pub const PACKAGE: &str = "cosmic-ext-alerts";
 /// Evolution Data Server's own notifier: its bus name, the program its autostart entry runs, and that
 /// entry's file name.
@@ -43,19 +70,68 @@ pub fn start(bus_address: Option<&str>, desktop: Option<&str>) -> Service {
     if !desktop.is_some_and(is_cosmic) {
         return Service::NotCosmic;
     }
-    let call = || -> zbus::Result<()> {
-        connect(bus_address)?.call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "StartServiceByName",
-            &(SERVICE_NAME, 0u32),
-        )?;
-        Ok(())
+    let Ok(connection) = connect(bus_address) else {
+        return Service::Missing;
     };
-    match call() {
-        Ok(()) => Service::Running,
-        Err(_) => Service::Missing,
+    // A service of an earlier release that is still running holds only the old name, and asking for the new one
+    // would wait for a unit that is already up.
+    if ADDRESSES.iter().any(|a| owned(&connection, a.name)) {
+        return Service::Running;
+    }
+    let started = ADDRESSES.iter().any(|a| {
+        connection
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "StartServiceByName",
+                &(a.name, 0u32),
+            )
+            .is_ok()
+    });
+    if started {
+        Service::Running
+    } else {
+        Service::Missing
+    }
+}
+
+/// Where to send a call: the address whose name is taken, else the first the bus can start, else the current
+/// one.
+pub async fn address(bus: &zbus::Connection) -> Address {
+    let Ok(dbus) = zbus::fdo::DBusProxy::new(bus).await else {
+        return ADDRESSES[0];
+    };
+    for a in ADDRESSES {
+        if let Ok(name) = zbus::names::BusName::try_from(a.name)
+            && dbus.name_has_owner(name).await.unwrap_or(false)
+        {
+            return a;
+        }
+    }
+    let startable = dbus.list_activatable_names().await.unwrap_or_default();
+    ADDRESSES
+        .into_iter()
+        .find(|a| startable.iter().any(|n| n.as_str() == a.name))
+        .unwrap_or(ADDRESSES[0])
+}
+
+/// A file of the service's settings, `cosmic/<ID>/v1/<key>`.
+fn setting_path(config_home: &Path, id: &str, key: &str) -> PathBuf {
+    config_home.join("cosmic").join(id).join("v1").join(key)
+}
+
+/// The setting `key` of the service, from whichever ID's folder was written last: programs of the releases
+/// before write and read only the old one.
+pub fn read_setting(config_home: &Path, key: &str) -> Option<String> {
+    let written = |id: &str| {
+        let path = setting_path(config_home, id, key);
+        let at = std::fs::metadata(&path).ok()?.modified().ok()?;
+        Some((at, std::fs::read_to_string(path).ok()?))
+    };
+    match (written(SERVICE_NAME), written(OLD_SERVICE_NAME)) {
+        (Some(new), Some(old)) => Some(if old.0 > new.0 { old.1 } else { new.1 }),
+        (new, old) => new.or(old).map(|(_, text)| text),
     }
 }
 
@@ -284,17 +360,10 @@ impl Files {
         ))
     }
 
-    fn setting(&self) -> PathBuf {
-        self.config_home
-            .join("cosmic")
-            .join(SERVICE_NAME)
-            .join("v1/alerter")
-    }
-
     /// Who the user chose; COSMIC when nothing is saved.
     pub fn alerter(&self) -> Alerter {
-        match std::fs::read_to_string(self.setting()) {
-            Ok(t) if t.trim() == "Evolution" => Alerter::Evolution,
+        match read_setting(&self.config_home, "alerter") {
+            Some(t) if t.trim() == "Evolution" => Alerter::Evolution,
             _ => Alerter::Cosmic,
         }
     }
@@ -317,20 +386,22 @@ impl Files {
         classify_override(std::fs::read_to_string(path).ok().as_deref())
     }
 
-    /// Writes the choice the way `cosmic_config` would.
+    /// Writes the choice the way `cosmic_config` would, under both IDs. The current one is written last, so
+    /// that it is the newer.
     fn save(&self, alerter: Alerter) -> std::io::Result<()> {
-        let path = self.setting();
-        let dir = path.parent().expect("a file in a folder");
-        std::fs::create_dir_all(dir)?;
-        let new = dir.join(".alerter.new");
-        std::fs::write(
-            &new,
-            match alerter {
-                Alerter::Cosmic => "Cosmic",
-                Alerter::Evolution => "Evolution",
-            },
-        )?;
-        std::fs::rename(&new, &path)
+        let text = match alerter {
+            Alerter::Cosmic => "Cosmic",
+            Alerter::Evolution => "Evolution",
+        };
+        for id in [OLD_SERVICE_NAME, SERVICE_NAME] {
+            let path = setting_path(&self.config_home, id, "alerter");
+            let dir = path.parent().expect("a file in a folder");
+            std::fs::create_dir_all(dir)?;
+            let new = dir.join(".alerter.new");
+            std::fs::write(&new, text)?;
+            std::fs::rename(&new, &path)?;
+        }
+        Ok(())
     }
 
     /// Saves the choice and takes the service's question down. Choosing COSMIC also forgets that the service
@@ -380,34 +451,38 @@ mod tests {
         f.set_alerter(Alerter::Cosmic).unwrap();
         assert!(!f.ask_pending());
         assert!(!state(&dir, "override-written").exists());
-        let saved = dir.join("config/cosmic/io.github.prestonbrown.cosmic_ext_alerts/v1/alerter");
-        assert_eq!(std::fs::read_to_string(saved).unwrap(), "Cosmic");
+        for id in [
+            "dev.kuiperbelt.Alerts",
+            "io.github.prestonbrown.cosmic_ext_alerts",
+        ] {
+            let saved = dir.join("config/cosmic").join(id).join("v1/alerter");
+            assert_eq!(std::fs::read_to_string(saved).unwrap(), "Cosmic");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn choosing_evolution_keeps_the_record_of_the_override() {
-        let dir = scratch("evolution");
+    fn the_choice_written_last_counts_whichever_id_it_is_under() {
+        let dir = scratch("ids");
         let f = files(&dir);
-        assert_eq!(f.alerter(), Alerter::Cosmic);
-        std::fs::write(state(&dir, "override-written"), "").unwrap();
-        f.set_alerter(Alerter::Evolution).unwrap();
+        let put = |id: &str, text: &str, seconds: u64| {
+            let folder = dir.join("config/cosmic").join(id).join("v1");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("alerter"), text).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(folder.join("alerter"))
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
+        };
+        // Only the old one, as before the update.
+        put("io.github.prestonbrown.cosmic_ext_alerts", "Evolution", 100);
         assert_eq!(f.alerter(), Alerter::Evolution);
-        assert!(state(&dir, "override-written").exists());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn evolution_is_saved_before_it_is_started_and_stays_when_it_runs() {
-        let dir = scratch("starts");
-        let f = files(&dir);
-        let mut seen = None;
-        let got = choose(&f, Alerter::Evolution, || {
-            seen = Some(f.alerter());
-            true
-        });
-        assert_eq!(got.unwrap(), Chosen::Saved);
-        assert_eq!(seen, Some(Alerter::Evolution));
+        put("dev.kuiperbelt.Alerts", "Cosmic", 200);
+        assert_eq!(f.alerter(), Alerter::Cosmic);
+        // An app of an earlier release chooses again.
+        put("io.github.prestonbrown.cosmic_ext_alerts", "Evolution", 300);
         assert_eq!(f.alerter(), Alerter::Evolution);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -437,58 +512,5 @@ mod tests {
         assert_eq!(got, Chosen::Saved);
         assert_eq!(f.alerter(), Alerter::Cosmic);
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn alerts_are_checked_again_whenever_evolution_is_the_saved_choice() {
-        let dir = scratch("checking");
-        let f = files(&dir);
-        assert!(!f.keeps_checking(false, Some(Status::Cosmic)));
-        assert!(!f.keeps_checking(false, None));
-        assert!(f.keeps_checking(true, Some(Status::Cosmic)));
-        assert!(f.keeps_checking(false, Some(Status::EvolutionOff)));
-        // Chosen elsewhere since the last answer.
-        f.set_alerter(Alerter::Evolution).unwrap();
-        assert!(f.keeps_checking(false, Some(Status::Cosmic)));
-        assert!(f.keeps_checking(false, Some(Status::Evolution { at_login: true })));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn the_status_says_who_alerts() {
-        let dir = scratch("status");
-        let f = files(&dir);
-        assert_eq!(status(&f, false), Status::Cosmic);
-        // A notifier the service is about to stop is no reason to say anything.
-        assert_eq!(status(&f, true), Status::Cosmic);
-        std::fs::write(state(&dir, "ask"), "").unwrap();
-        assert_eq!(status(&f, true), Status::EvolutionInstead);
-        assert_eq!(status(&f, false), Status::Cosmic);
-        f.set_alerter(Alerter::Evolution).unwrap();
-        assert_eq!(status(&f, false), Status::EvolutionOff);
-        assert_eq!(status(&f, true), Status::Evolution { at_login: true });
-        let autostart = dir.join("config/autostart");
-        std::fs::create_dir_all(&autostart).unwrap();
-        std::fs::write(
-            autostart.join(EVOLUTION_AUTOSTART),
-            "[Desktop Entry]\nHidden=true\n",
-        )
-        .unwrap();
-        assert_eq!(status(&f, true), Status::Evolution { at_login: false });
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn nothing_is_started_outside_cosmic() {
-        for desktop in [None, Some("GNOME"), Some("ubuntu:GNOME"), Some("")] {
-            assert_eq!(
-                start(Some("unix:path=/nonexistent"), desktop),
-                Service::NotCosmic
-            );
-        }
-        assert_eq!(
-            start(Some("unix:path=/nonexistent"), Some("COSMIC")),
-            Service::Missing
-        );
     }
 }

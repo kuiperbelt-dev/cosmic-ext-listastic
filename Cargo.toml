@@ -1,13 +1,16 @@
 [package]
 name = "cosmic-ext-listastic"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Reminders and to-do app for the COSMIC desktop"
-repository = "https://github.com/prestonbrown/cosmic-ext-listastic"
+repository = "https://github.com/kuiperbelt-dev/cosmic-ext-listastic"
 
 [workspace]
-members = [".", "crates/reminders-core"]
+# The root package is a member without being listed; listing "." would make `exclude` have no effect.
+members = ["crates/reminders-core"]
+# Copies of code kept in sibling repositories, built as this app needs them and tested there.
+exclude = ["vendor"]
 
 [dependencies]
 reminders-core = { path = "crates/reminders-core" }
@@ -15,6 +18,9 @@ eds-calendar = { path = "vendor/cosmic-ext-eds/eds-calendar", features = ["serde
 account-bar = { path = "vendor/cosmic-ext-eds/account-bar" }
 anchored = { path = "vendor/cosmic-ext-eds/anchored" }
 mini-month = { path = "vendor/cosmic-ext-eds/mini-month" }
+cosmic-ext-parts = { path = "vendor/cosmic-ext-parts" }
+# Takes along what goes by the ID of the releases before.
+cosmic-ext-new-id = { path = "vendor/cosmic-ext-parts/new-id" }
 # Software renderer only: the GPU renderer starts later and uses more memory.
 libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false, features = ["winit", "wayland", "tokio", "multi-window", "desktop", "desktop-systemd-scope", "single-instance", "xdg-portal", "about"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
@@ -26,9 +32,11 @@ i18n-embed-fl = "0.10"
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "time", "process", "sync"] }
+tokio = { version = "1", features = ["rt", "time", "process"] }
 # The date format of the locale.
 libc = "0.2"
+# Search ignores accents.
+unicode-normalization = "0.1"
 # The session bus, for the alert service.
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 

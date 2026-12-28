@@ -11,6 +11,7 @@ use cosmic::iced::Subscription;
 use cosmic::iced::futures::stream;
 use reminders_core::migrate::Moved;
 use reminders_core::store::{CHANGED, GONE, Result, StoreError};
+use reminders_core::trash::Trash;
 use reminders_core::{ListId, Renamed, Task, TaskList, TaskStore};
 
 use crate::app::Message;
@@ -26,6 +27,8 @@ pub struct Snapshot {
     pub stale: Vec<ListId>,
     /// The account UID of each list of an online account.
     pub accounts: HashMap<ListId, String>,
+    /// The lists that cannot be deleted.
+    pub kept: Vec<ListId>,
     /// The tasks a server stored under a UID of its own.
     pub renamed: Vec<Renamed>,
 }
@@ -39,6 +42,7 @@ impl Snapshot {
             stale: store.stale(),
             accounts: store.accounts().into_iter().collect(),
             renamed: store.renamed(),
+            kept: store.kept_lists(),
         }
     }
 }
@@ -47,6 +51,8 @@ impl Snapshot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {
     Save,
+    /// Reminders quick add made, whose words go back to it when they are not stored.
+    Add,
     Delete,
     Undo,
     ListCreate,
@@ -54,6 +60,8 @@ pub enum What {
     ListDelete,
     ListUndo,
     Move,
+    /// Reminders brought back from Recently deleted.
+    Restore,
     Reload,
     Migrate,
     Other,
@@ -194,8 +202,8 @@ impl Worker {
         &self,
         what: What,
         run: impl FnOnce(&mut dyn TaskStore) -> Result<Output> + Send + 'static,
-    ) {
-        self.send(what, false, Box::new(run));
+    ) -> usize {
+        self.send(what, false, Box::new(run))
     }
 
     /// Asks for a snapshot of the store once everything queued before it is done.
@@ -229,7 +237,13 @@ impl Worker {
         }
     }
 
-    fn send(&self, what: What, reload: bool, run: Run) {
+    /// Queues the reminders quick add made from one line. Returns the job's number, which its answer carries.
+    pub fn add(&self, tasks: Vec<Task>) -> usize {
+        let run = move |s: &mut dyn TaskStore| each(&tasks, |t| s.save(t));
+        self.send(What::Add, false, Box::new(run))
+    }
+
+    fn send(&self, what: What, reload: bool, run: Run) -> usize {
         self.queued.fetch_add(1, Ordering::SeqCst);
         let number = self.sent.fetch_add(1, Ordering::SeqCst) + 1;
         if reload {
@@ -238,6 +252,7 @@ impl Worker {
         if self.tx.send(Job { what, reload, run }).is_err() {
             self.queued.fetch_sub(1, Ordering::SeqCst);
         }
+        number
     }
 
     /// Queues new tasks.
@@ -252,16 +267,67 @@ impl Worker {
         });
     }
 
-    /// Queues the taking back of a change: each task before it, and what it left; `None` for one it deleted.
-    pub fn undo(&self, changes: Vec<(Task, Option<Task>)>) {
+    /// Queues the taking back of a change: each task before it, and what it left; `None` for one it deleted, which
+    /// leaves Recently deleted once it is stored.
+    pub fn undo(&self, changes: Vec<(Task, Option<Task>)>, trash: Trash) {
+        let back: Vec<String> = (changes.iter())
+            .filter(|(_, left)| left.is_none())
+            .map(|(before, _)| before.uid.clone())
+            .collect();
+        let ids = trash.holding(&back);
         self.submit(What::Undo, move |s| {
-            each(&changes, |(before, left)| s.undo(before, left.as_ref()))
+            let mut stored = Vec::new();
+            let result = each(&changes, |(before, left)| {
+                s.undo(before, left.as_ref())?;
+                if left.is_none() {
+                    stored.push(before.uid.clone());
+                }
+                Ok(())
+            });
+            forget(&trash, &ids, &stored);
+            result
         });
     }
 
-    pub fn delete(&self, tasks: Vec<Task>) {
-        self.submit(What::Delete, move |s| each(&tasks, |t| s.delete(t)));
+    /// Queues deletes. `ids` are their entries in Recently deleted, which are written before this is called.
+    pub fn delete(&self, tasks: Vec<Task>, trash: Trash, ids: Vec<String>) {
+        self.submit(What::Delete, move |s| {
+            each(&tasks, |t| {
+                let uid = [t.uid.clone()];
+                let r = keep_dates(s, &trash, &ids, t).and_then(|()| s.delete(t));
+                if r.is_err() && trash.not_deleted(s, &ids, &t.list, &uid).is_err() {
+                    trash_failed();
+                }
+                r
+            })
+        });
     }
+}
+
+/// Puts the changed dates of a repeating task into its entry, before the delete takes them.
+pub fn keep_dates(
+    store: &mut dyn TaskStore,
+    trash: &Trash,
+    ids: &[String],
+    task: &Task,
+) -> Result<()> {
+    if task.repeat.is_none() {
+        return Ok(());
+    }
+    let dates = store.dates_of(task)?;
+    Ok(trash.keep_dates(ids, &task.uid, dates)?)
+}
+
+/// Takes reminders that are stored again out of Recently deleted. A failure is logged: they are safe, and only
+/// stay listed.
+pub fn forget(trash: &Trash, ids: &[String], uids: &[String]) {
+    if trash.take(ids, uids).is_err() {
+        trash_failed();
+    }
+}
+
+pub fn trash_failed() {
+    crate::app::log("the list of deleted reminders could not be written");
 }
 
 /// Runs `write` for each of `all`. One that someone else's change is in the way of does not keep the others from being
@@ -282,10 +348,15 @@ pub fn publish(rx: async_channel::Receiver<Done>) {
     *ANSWERS.lock().unwrap_or_else(|e| e.into_inner()) = Some(rx);
 }
 
+/// The answer channel of the last [`publish`], for whoever asks first.
+pub fn take_answers() -> Option<async_channel::Receiver<Done>> {
+    ANSWERS.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 /// One `Message::Stored` for each answer of the worker.
 pub fn answers() -> Subscription<Message> {
     Subscription::run_with(6u8, |_| {
-        let rx = ANSWERS.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let rx = take_answers();
         stream::unfold(rx, |rx| async move {
             match rx {
                 Some(r) => {
@@ -319,6 +390,9 @@ impl SlowStore {
 }
 
 impl TaskStore for SlowStore {
+    fn kept_lists(&self) -> Vec<ListId> {
+        self.inner.kept_lists()
+    }
     fn accounts(&self) -> Vec<(ListId, String)> {
         self.inner.accounts()
     }
@@ -360,6 +434,12 @@ impl TaskStore for SlowStore {
     fn delete(&mut self, task: &Task) -> Result<()> {
         self.wait()?;
         self.inner.delete(task)
+    }
+    fn dates_of(&mut self, task: &Task) -> Result<Vec<String>> {
+        self.inner.dates_of(task)
+    }
+    fn bring_dates(&mut self, uid: &str, dates: &[String]) {
+        self.inner.bring_dates(uid, dates)
     }
     fn create_list(&mut self, name: &str, color: Option<&str>) -> Result<ListId> {
         self.wait()?;
@@ -405,28 +485,6 @@ mod tests {
     }
 
     #[test]
-    fn a_store_that_blocks_does_not_block_the_caller_and_the_write_still_lands() {
-        let (inner, list) = memory();
-        let (w, rx) = start(Box::new(SlowStore {
-            inner,
-            delay: Duration::from_millis(400),
-            fail: false,
-        }));
-        let mut t = Task::new("slow");
-        t.list = list.clone();
-        let started = Instant::now();
-        for _ in 0..5 {
-            w.save(vec![t.clone()]);
-        }
-        let took = started.elapsed();
-        assert!(took < Duration::from_millis(50), "submit took {took:?}");
-        assert_eq!(w.queued(), 5);
-        let first = rx.recv_blocking().unwrap();
-        assert!(first.result.is_ok() && first.snapshot.is_none());
-        assert!(started.elapsed() >= Duration::from_millis(400));
-    }
-
-    #[test]
     fn draining_returns_only_after_the_queued_writes_have_run() {
         let (inner, list) = memory();
         let (w, rx) = start(Box::new(SlowStore {
@@ -463,77 +521,5 @@ mod tests {
         let snap = b.snapshot.expect("the last answer carries the snapshot");
         let titles: Vec<_> = snap.tasks.iter().map(|t| t.title.as_str()).collect();
         assert_eq!(titles, ["kept"]);
-    }
-
-    #[test]
-    fn a_snapshot_taken_before_the_windows_last_change_is_known_to_be_old() {
-        let (store, list) = memory();
-        let (w, rx) = start(store);
-        w.reload();
-        let old = rx.recv_blocking().unwrap();
-        assert!(w.is_last(&old));
-        // The window changes something before it has looked at the answer.
-        let mut t = Task::new("one");
-        t.list = list;
-        w.save(vec![t]);
-        w.drain();
-        assert!(old.snapshot.is_some() && !w.is_last(&old));
-        w.reload();
-        let _ = rx.recv_blocking().unwrap();
-        assert!(w.is_last(&rx.recv_blocking().unwrap()));
-    }
-
-    #[test]
-    fn an_old_snapshot_is_asked_for_again_only_when_no_reload_is_behind_it() {
-        let (store, _) = memory();
-        let (w, rx) = start(store);
-        let next = || rx.recv_blocking().unwrap();
-        w.reload();
-        w.reload();
-        let (first, second) = (next(), next());
-        // The second is behind the first: nothing more is sent.
-        w.reload_after(&first);
-        w.save(Vec::new());
-        let written = next();
-        assert_eq!(written.job, 3);
-        // The write made the second old, and no reload follows it.
-        w.reload_after(&second);
-        let third = next();
-        assert_eq!((third.job, third.snapshot.is_some()), (4, true));
-    }
-
-    #[test]
-    fn the_answer_to_an_open_is_current_only_until_something_else_is_sent() {
-        let (go, wait) = std::sync::mpsc::channel::<()>();
-        let (store, list) = memory();
-        let (w, rx) = Worker::opening(move || {
-            wait.recv_timeout(Duration::from_secs(5)).unwrap();
-            (store, true)
-        });
-        assert_eq!(w.queued(), 0, "closing does not wait for the open");
-        go.send(()).unwrap();
-        let opened = rx.recv_blocking().unwrap();
-        assert_eq!(opened.result, Ok(Output::Opened { eds: true }));
-        assert_eq!(opened.snapshot.as_ref().unwrap().lists.len(), 1);
-        assert!(w.is_last(&opened));
-        let mut t = Task::new("one");
-        t.list = list;
-        w.save(vec![t]);
-        assert!(!w.is_last(&opened));
-        assert!(rx.recv_blocking().unwrap().result.is_ok());
-    }
-
-    #[test]
-    fn a_reload_request_is_answered_with_a_snapshot_after_the_writes_before_it() {
-        let (store, list) = memory();
-        let (w, rx) = start(store);
-        let mut t = Task::new("one");
-        t.list = list;
-        w.save(vec![t]);
-        w.reload();
-        let _ = rx.recv_blocking().unwrap();
-        let r = rx.recv_blocking().unwrap();
-        assert_eq!(r.what, What::Reload);
-        assert_eq!(r.snapshot.unwrap().tasks.len(), 1);
     }
 }

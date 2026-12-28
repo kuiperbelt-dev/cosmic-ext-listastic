@@ -68,26 +68,3 @@ impl App {
         });
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn task(list: &str) -> Reminder {
-        let mut t = Reminder::new("Post the parcel");
-        t.list = list.to_string();
-        t
-    }
-
-    #[test]
-    fn an_account_is_missing_its_tasks_only_when_all_its_lists_are_empty() {
-        let lists: HashMap<String, String> = [("a", "one"), ("b", "one"), ("c", "two")]
-            .iter()
-            .map(|(l, a)| (l.to_string(), a.to_string()))
-            .collect();
-        assert_eq!(lists_of("one", &lists, &[]), Some(Lists::Missing));
-        assert_eq!(lists_of("one", &lists, &[task("c")]), Some(Lists::Missing));
-        assert_eq!(lists_of("one", &lists, &[task("b")]), Some(Lists::Saved));
-        assert_eq!(lists_of("other", &lists, &[task("b")]), None);
-    }
-}

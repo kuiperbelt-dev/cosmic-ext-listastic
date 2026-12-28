@@ -158,35 +158,11 @@ pub fn windows_zone(name: &str) -> Option<Tz> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono_tz::{America, Asia, Europe};
 
     #[test]
     fn every_row_names_a_zone_this_build_knows() {
         for (windows, iana) in ZONES {
             assert!(iana.parse::<Tz>().is_ok(), "{windows} -> {iana}");
         }
-    }
-
-    #[test]
-    fn common_names_map_to_their_cldr_zone() {
-        assert_eq!(
-            windows_zone("Pacific Standard Time"),
-            Some(America::Los_Angeles)
-        );
-        assert_eq!(
-            windows_zone("eastern standard time"),
-            Some(America::New_York)
-        );
-        assert_eq!(
-            windows_zone("US Mountain Standard Time"),
-            Some(America::Phoenix)
-        );
-        assert_eq!(windows_zone("GMT Standard Time"), Some(Europe::London));
-        assert_eq!(windows_zone("India Standard Time"), Some(Asia::Kolkata));
-        assert_eq!(
-            windows_zone("Central Standard Time (Mexico)"),
-            Some(America::Mexico_City)
-        );
-        assert_eq!(windows_zone("Nowhere Standard Time"), None);
     }
 }

@@ -10,4 +10,4 @@ description = "A card beside the thing it belongs to, never over it and never ou
 [dependencies]
 libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false }
 
-# Built by each app that uses it, so its tests run from an app that vendors it (`cargo test -p anchored`).
+# Built by each app that uses it.

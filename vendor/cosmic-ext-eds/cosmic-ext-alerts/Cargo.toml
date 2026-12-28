@@ -1,6 +1,6 @@
 [package]
 name = "cosmic-ext-alerts"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
@@ -12,9 +12,14 @@ rig = ["eds-calendar/rig"]
 
 [dependencies]
 eds-calendar = { path = "../eds-calendar" }
+# Takes along the login item of the earlier ID, see vendor/README.md.
+cosmic-ext-new-id = { path = "../vendor/cosmic-ext-parts/new-id" }
 # Listastic's kept fields and followed series, see vendor/README.md.
 reminders-core = { path = "../vendor/reminders-core" }
 async-channel = "2"
+# The timer and executor zbus runs on.
+async-io = "2"
+futures-lite = "2"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 chrono-tz = "0.10"
 zbus = "5"

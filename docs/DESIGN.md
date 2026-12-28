@@ -37,7 +37,14 @@ A list that stores no repeat (Google Tasks) has its repeats kept in `eds-extras.
 moves its own due when checked off. A repeat set on any other task, open or finished, makes a **followed series**: a
 record on this computer, shown as one task (its entry) on the next date. A copy of the task read from the list (same
 list and title) wins over the entry: a finished one moves the series past its date, an open one is shown in its place.
-Nothing of a series is written to the server. An open, dated copy with no time of day or notify time of its own is
+Nothing of a series is written to the server.
+
+Google does not say that a task repeats. Checking off a dated task in such a list, with no repeat known here, puts up
+a notice with Undo. When the finished copies of its title and list have a steady rhythm of due dates
+(`reminders_core::rhythm`), it asks whether the task repeats, and Yes does what choosing Repeat by hand does.
+Otherwise it offers "Repeat…", which opens the details at that row. A question closed or left to run out twice is not
+asked again for that title and list. The notice is the app's own card, as a toast holds one button. Titles are the
+same when their words are, whatever the case and spaces. An open, dated copy with no time of day or notify time of its own is
 shown with the series'; those are not its own, and changing either on a copy changes the series. The entry has a title, date, time, repeat and notify time, so the details
 offer nothing else, and it cannot be moved or nested; checking it off moves the series to its next date, and deleting it
 or choosing Never ends the series. The window looks at the file once a second, so what Calendar changes shows without a
@@ -49,10 +56,18 @@ A reminder in a read-only list cannot be edited, checked off, deleted or moved.
 (`<data dir>/<list>/<uid>.ics` plus `list.meta`). `EdsStore` is another
 `TaskStore`, over Evolution Data Server.
 
+## Recently deleted
+
+Evolution Data Server and the online services delete for good, so the app keeps what it deletes in
+`recently-deleted.json` in its data folder, readable by its owner only, for 30 days: one entry for a reminder with
+its subtasks. The entry is written before the delete is sent, and nothing is deleted when it cannot be. It leaves
+when the store has the reminder again, by Restore or Undo. A file that does not read is set aside. It is this
+computer's alone, and search, smart lists, counts, alerts and other apps never read it.
+
 ## Window
 
 Sidebar of smart-list tiles and lists; the middle pane groups rows into sections (Overdue, Morning, Afternoon,
-Tonight, Anytime in Today; one per day in Scheduled; the list's own sections in a list); the detail pane opens when a
+Tonight, Anytime in Today; Overdue and then one per day in Scheduled; the list's own sections in a list); the detail pane opens when a
 row is selected. Quick add is a field with chips under it that show what was recognized and where it will be saved.
 A list that cannot store a field says so before Enter.
 
@@ -93,7 +108,8 @@ Quick add saves a reminder with no `#list` into the list on screen. In a smart l
 read-only list it uses the default list, as `--add` and Sextant always do. The quick-add field shows which list
 it is. A `#list` in the text wins everywhere. The default list is chosen in the list drawer
 ("Quick add saves here") and kept in `settings.txt` next to the lists folder (`default_list=<list id>`). While none is
-chosen, or the chosen list is gone or read-only, it is the first writable list. `reminders_core::plan` decides the
+chosen, or the chosen list is gone or read-only, it is the list the last new reminder of the window went to
+(`last_list`), else the first writable list of an online account, else the first on this computer. `reminders_core::plan` decides the
 list for the window and the command line alike.
 
 ## Moving the old file lists
@@ -127,18 +143,18 @@ When an account works again every list is read once more.
 when a reminder's card is clicked. It is a window of its own, apart from the single-instance main window, and
 lists the open reminders asked for. Done (Enter) completes the selected one; a repeating one moves to its next date.
 Snooze 10 min (S) and the later choices (M: 1 hour, this evening, tomorrow morning, a typed time) ask the service
-to bring it back. Later (Esc) closes and changes nothing. The window closes with its last reminder.
+to bring it back. Close (Esc) closes and changes nothing. The window closes with its last reminder.
 
 The service owns the state EDS shares between programs, so the app calls it on the session bus: name
-`io.github.prestonbrown.cosmic_ext_alerts`, object `/io/github/prestonbrown/cosmic_ext_alerts`, interface
-`io.github.prestonbrown.CosmicExtAlerts1`, methods `Snooze(a(ss) source_and_uid, x until_unix) -> u` and
+`dev.kuiperbelt.Alerts`, object `/dev/kuiperbelt/Alerts`, interface
+`dev.kuiperbelt.Alerts1`, methods `Snooze(a(ss) source_and_uid, x until_unix) -> u` and
 `Dismiss(a(ss) source_and_uid) -> u`, each returning how many reminders it acted on. When the call fails, a snooze
 says so and leaves the window open; a completed reminder stays completed.
 
 ## Alerts
 
 - A reminder that gains a time, from quick add, the command line or the details, gets an alert at the due time,
-  when its list can keep one. Choosing **None** is remembered in `X-COSMIC-LISTASTIC-NOTIFY-OFF`, so later times
+  in every list; where the list keeps none it is kept on this computer. Choosing **None** is remembered in `X-COSMIC-LISTASTIC-NOTIFY-OFF`, so later times
   leave it off. One that loses its time drops an "at due time" alert, which would be midnight.
 - At launch with EDS, on COSMIC, the window starts `cosmic-ext-alerts` (`StartServiceByName`) and reads the
   notifier state through `eds_calendar::alerts`, as Calendar does (see the service's docs/ALERTS.md).
@@ -146,6 +162,11 @@ says so and leaves the window open; a completed reminder stays completed.
   setting and says whether alerts are on. Choosing Evolution starts its notifier; a window closed meanwhile waits
   for that to be settled.
 - When nothing shows alerts, one line says why.
+
+## Copy
+
+`Ctrl+C` in the list, and the Edit and row menus, put the reminder on the clipboard as a VTODO and as text: the
+title and due on one line, then the notes (`src/copy.rs`).
 
 ## Command line (Sextant's quick add)
 
@@ -169,7 +190,7 @@ The commands open Evolution Data Server like the window does and fail with exit 
 ## Test hooks
 
 `--slow-store MS` makes every store write take MS milliseconds and `--fail-store` makes every write fail, to check the
-window stays usable and puts back what was not stored (`SLOW=1` and `FAIL=1 tools/ui-check.py`).
+window stays usable and puts back what was not stored.
 
 `LISTASTIC_DATE_ONLY=UID,...` takes those lists for ones that keep what Google Tasks keeps, as no private server stands
 in for Google (`tools/repeat-check.py`).

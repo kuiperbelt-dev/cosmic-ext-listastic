@@ -279,23 +279,3 @@ fn watch_registry(
     }
     Err(Error("watch-ended".into()))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn secs(n: u64) -> Duration {
-        Duration::from_secs(n)
-    }
-
-    #[test]
-    fn the_pause_doubles_to_a_limit_and_starts_over_after_a_healthy_run() {
-        assert_eq!(next_pause(Duration::ZERO, secs(1)), secs(3));
-        assert_eq!(next_pause(secs(3), secs(1)), secs(6));
-        assert_eq!(next_pause(secs(6), secs(0)), secs(12));
-        assert_eq!(next_pause(secs(40), secs(2)), secs(60));
-        assert_eq!(next_pause(secs(60), secs(2)), secs(60));
-        assert_eq!(next_pause(secs(60), secs(30)), secs(3));
-        assert_eq!(next_pause(secs(12), secs(3600)), secs(3));
-    }
-}

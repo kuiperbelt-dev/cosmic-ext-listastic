@@ -81,9 +81,16 @@ impl App {
                 self.accounts_missing = true;
                 return self.dialog_opened();
             }
+            "settings" => return self.open_drawer(Drawer::Settings),
             "shortcuts" => return self.open_drawer(Drawer::Shortcuts),
             "about" => return self.open_drawer(Drawer::About),
             "first-run" => self.tasks.clear(),
+            "no-lists" => {
+                self.tasks.clear();
+                self.lists.clear();
+            }
+            "search" => self.search = "shower".into(),
+            "search-none" => self.search = "zeppelin".into(),
             "lists" => self.sidebar_open = true,
             "section-edit" => {
                 if let Some(id) = list(self, "Home") {

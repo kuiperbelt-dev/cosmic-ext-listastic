@@ -17,7 +17,18 @@ static CHANGES: Mutex<Option<async_channel::Receiver<()>>> = Mutex::new(None);
 
 /// Where this computer keeps what EDS lists cannot store, next to the folder of local lists.
 fn extras_path() -> std::path::PathBuf {
-    crate::data_dir().with_file_name("eds-extras.txt")
+    let named = std::env::var_os("LISTASTIC_DATA_DIR").is_some();
+    extras_beside(&crate::data_dir(), named)
+}
+
+/// Calendar and the alert service of every release read the file in the folder of the earlier ID, so it does not
+/// move with the app's. Lists in a folder named by `LISTASTIC_DATA_DIR` have it beside them.
+fn extras_beside(lists: &std::path::Path, named: bool) -> std::path::PathBuf {
+    let folder = match lists.ancestors().nth(2) {
+        Some(data_home) if !named => data_home.join(eds_calendar::alerts::EXTRAS_DIR),
+        _ => lists.parent().unwrap_or(lists).to_path_buf(),
+    };
+    folder.join("eds-extras.txt")
 }
 
 /// Where the copy of what the window last showed is kept.
@@ -126,4 +137,22 @@ pub fn changes() -> Subscription<Message> {
             }
         })
     })
+}
+
+#[cfg(test)]
+mod extras_tests {
+    #[test]
+    fn the_kept_fields_stay_where_every_release_reads_them() {
+        let lists = std::path::Path::new("/data/dev.kuiperbelt.Listastic/lists");
+        assert_eq!(
+            super::extras_beside(lists, false),
+            std::path::Path::new(
+                "/data/io.github.prestonbrown.cosmic_ext_listastic/eds-extras.txt"
+            )
+        );
+        assert_eq!(
+            super::extras_beside(std::path::Path::new("/made-up/lists"), true),
+            std::path::Path::new("/made-up/eds-extras.txt")
+        );
+    }
 }

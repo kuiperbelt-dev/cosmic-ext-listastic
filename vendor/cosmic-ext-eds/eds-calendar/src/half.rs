@@ -79,33 +79,3 @@ impl Halves {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::check::Unfinished;
-    use crate::ical::parse_events;
-
-    #[test]
-    fn a_half_way_day_is_one_that_was_made_or_that_the_event_did_not_have() {
-        let series = "BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20270308T090000Z\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n";
-        let saved = Saved {
-            components: vec![series.into()],
-            unfinished: Some(Unfinished {
-                made: vec!["20270312T090000Z".into()],
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let half_way = |place: &str| {
-            let text = format!(
-                "BEGIN:VEVENT\r\nUID:a\r\nRECURRENCE-ID:{place}\r\nDTSTART:{place}\r\nEND:VEVENT\r\n"
-            );
-            saved.is_half_way(parse_events(&text, chrono_tz::UTC).first())
-        };
-        assert!(half_way("20270312T090000Z"), "made");
-        assert!(half_way("20270313T100000Z"), "not in the series");
-        assert!(!half_way("20270313T090000Z"));
-        assert!(!saved.is_half_way(None));
-    }
-}

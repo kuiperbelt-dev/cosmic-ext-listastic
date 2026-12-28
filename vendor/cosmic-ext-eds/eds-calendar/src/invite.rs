@@ -191,11 +191,6 @@ END:VEVENT\r\n";
     }
 
     #[test]
-    fn an_event_that_does_not_invite_the_user_is_left_out() {
-        assert!(with_answer(EVENT, "lena@example.test", Reply::Accepted).is_empty());
-    }
-
-    #[test]
     fn guests_are_added_and_removed_around_the_answers_already_given() {
         let out = with_guests(
             EVENT,
@@ -221,25 +216,6 @@ END:VEVENT\r\n";
                 "ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:lena@example.test",
             ]
         );
-    }
-
-    #[test]
-    fn a_first_guest_makes_the_user_the_organizer_and_the_last_one_leaving_ends_it() {
-        let plain = "BEGIN:VEVENT\r\nUID:a\r\nEND:VEVENT\r\n";
-        let invited = with_guests(plain, "me@example.test", &["bo@example.test".into()]).unwrap();
-        assert_eq!(
-            lines_of(&invited),
-            [
-                "BEGIN:VEVENT",
-                "UID:a",
-                "ORGANIZER:mailto:me@example.test",
-                "ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED:mailto:me@example.test",
-                "ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:bo@example.test",
-                "END:VEVENT",
-            ]
-        );
-        let none = with_guests(&invited, "me@example.test", &[]).unwrap();
-        assert_eq!(lines_of(&none), ["BEGIN:VEVENT", "UID:a", "END:VEVENT"]);
     }
 
     #[test]

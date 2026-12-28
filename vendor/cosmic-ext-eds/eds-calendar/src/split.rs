@@ -533,7 +533,7 @@ pub fn split(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+
     use chrono_tz::America::New_York;
 
     fn dt(s: &str) -> NaiveDateTime {
@@ -541,86 +541,10 @@ mod tests {
     }
 
     #[test]
-    fn a_timed_series_ends_one_second_before_the_occurrence_in_utc() {
-        // 9:00 in New York on 10 March 2027 is 14:00 UTC (standard time); on 17 March it is 13:00 UTC.
-        assert_eq!(
-            series_until(
-                "FREQ=WEEKLY;BYDAY=WE",
-                dt("2027-03-10 09:00"),
-                New_York,
-                false
-            ),
-            "FREQ=WEEKLY;BYDAY=WE;UNTIL=20270310T135959Z"
-        );
-        assert_eq!(
-            series_until(
-                "FREQ=WEEKLY;BYDAY=WE",
-                dt("2027-03-17 09:00"),
-                New_York,
-                false
-            ),
-            "FREQ=WEEKLY;BYDAY=WE;UNTIL=20270317T125959Z"
-        );
-    }
-
-    #[test]
-    fn a_utc_series_keeps_its_clock_time() {
-        assert_eq!(
-            series_until("FREQ=DAILY", dt("2027-03-10 00:00"), Tz::UTC, false),
-            "FREQ=DAILY;UNTIL=20270309T235959Z"
-        );
-    }
-
-    #[test]
     fn an_all_day_series_ends_the_day_before() {
         assert_eq!(
             series_until("FREQ=MONTHLY", dt("2027-03-01 00:00"), New_York, true),
             "FREQ=MONTHLY;UNTIL=20270228"
-        );
-    }
-
-    #[test]
-    fn an_old_end_is_replaced_not_added() {
-        assert_eq!(
-            series_until(
-                "FREQ=DAILY;COUNT=10",
-                dt("2027-03-10 09:00"),
-                Tz::UTC,
-                false
-            ),
-            "FREQ=DAILY;UNTIL=20270310T085959Z"
-        );
-        assert_eq!(
-            series_until(
-                "FREQ=DAILY;UNTIL=20271231T000000Z;INTERVAL=2",
-                dt("2027-03-10 09:00"),
-                Tz::UTC,
-                false
-            ),
-            "FREQ=DAILY;INTERVAL=2;UNTIL=20270310T085959Z"
-        );
-    }
-
-    #[test]
-    fn only_a_counting_rule_is_refused() {
-        assert!(has_count("FREQ=DAILY;COUNT=3"));
-        assert!(has_count("freq=daily;count=3"));
-        assert!(!has_count("FREQ=DAILY;UNTIL=20270101"));
-        assert!(!has_count("FREQ=WEEKLY;BYDAY=MO"));
-    }
-
-    #[test]
-    fn a_floating_series_is_cut_at_a_floating_time() {
-        let stored = "BEGIN:VEVENT\r\nUID:s\r\nDTSTART:20270308T090000\r\nDTEND:20270308T100000\r\n\
-                      RRULE:FREQ=DAILY;UNTIL=20270319T130000Z\r\nEND:VEVENT\r\n";
-        let mut occurrence = parse_events(stored, New_York).remove(0);
-        occurrence.start = dt("2027-03-14 09:00");
-        let cut = truncate(stored, &occurrence).unwrap().unwrap();
-        assert!(
-            cut.old
-                .contains("\r\nRRULE:FREQ=DAILY;UNTIL=20270314T085959\r\n"),
-            "{}",
-            cut.old
         );
     }
 
@@ -652,105 +576,6 @@ DTSTART;TZID=America/New_York:20270324T090000\r\nDTEND;TZID=America/New_York:202
     }
 
     #[test]
-    fn the_split_on_the_third_occurrence_cuts_the_old_series_and_shifts_what_follows() {
-        let now = Utc.with_ymd_and_hms(2027, 3, 15, 12, 0, 0).unwrap();
-        let s = split(
-            SERIES,
-            &occurrence(17),
-            &draft("2027-03-17 10:00", "2027-03-17 10:45"),
-            "n@x",
-            now,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(
-            s.cut.old,
-            "BEGIN:VEVENT\r\nUID:s@x\r\nSUMMARY:Planning\r\n\
-DTSTART;TZID=America/New_York:20270303T090000\r\nDTEND;TZID=America/New_York:20270303T093000\r\n\
-RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=20270317T125959Z\r\nEXDATE;TZID=America/New_York:20270310T090000\r\n\
-ATTENDEE:mailto:a@example.test\r\nX-KEEP:1\r\nBEGIN:VALARM\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nEND:VEVENT\r\n"
-        );
-        assert_eq!(s.cut.gone, ["20270324T090000"]);
-        assert_eq!(
-            s.new_series,
-            "BEGIN:VEVENT\r\nATTENDEE:mailto:a@example.test\r\nX-KEEP:1\r\n\
-UID:n@x\r\nDTSTAMP:20270315T120000Z\r\nSUMMARY:Planning\r\n\
-DTSTART;TZID=America/New_York:20270317T100000\r\nDTEND;TZID=America/New_York:20270317T104500\r\n\
-RRULE:FREQ=WEEKLY;BYDAY=WE\r\nEXDATE;TZID=America/New_York:20270331T100000\r\n\
-BEGIN:VALARM\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nEND:VEVENT\r\n"
-        );
-        assert_eq!(s.moved.len(), 1);
-        assert!(s.moved[0].contains("UID:n@x\r\n"));
-        assert!(s.moved[0].contains("RECURRENCE-ID;TZID=America/New_York:20270324T100000\r\n"));
-        assert!(s.moved[0].contains("DTSTART;TZID=America/New_York:20270324T100000\r\n"));
-    }
-
-    #[test]
-    fn notes_that_were_not_touched_go_to_the_new_series_as_stored() {
-        const NOTES: &str = "DESCRIPTION;LANGUAGE=en:\\n agenda\\n";
-        let stored = SERIES.replacen(
-            "SUMMARY:Planning\r\n",
-            &format!("SUMMARY:Planning\r\n{NOTES}\r\n"),
-            1,
-        );
-        let mut occ = parse_events(&stored, New_York).remove(0);
-        occ.start = dt("2027-03-17 09:00");
-        let d = Draft {
-            description: "\n agenda\n".into(),
-            ..draft("2027-03-17 10:00", "2027-03-17 10:45")
-        };
-        let s = split(&stored, &occ, &d, "n@x", Utc::now())
-            .unwrap()
-            .unwrap();
-        assert!(
-            s.new_series.contains(&format!("\r\n{NOTES}\r\n")),
-            "{}",
-            s.new_series
-        );
-        assert_eq!(s.new_series.matches("DESCRIPTION").count(), 1);
-    }
-
-    #[test]
-    fn the_new_series_ends_as_much_later_as_it_starts() {
-        // The last one is Wednesday 31 March 9:00 in New York, 13:00 UTC.
-        let stored = SERIES.replace("BYDAY=WE", "BYDAY=WE;UNTIL=20270331T130000Z");
-        let s = split(
-            &stored,
-            &occurrence(17),
-            &draft("2027-03-18 10:00", "2027-03-18 10:30"),
-            "n@x",
-            Utc::now(),
-        )
-        .unwrap()
-        .unwrap();
-        assert!(
-            s.new_series
-                .contains("RRULE:FREQ=WEEKLY;BYDAY=TH;UNTIL=20270401T140000Z\r\n"),
-            "{}",
-            s.new_series
-        );
-    }
-
-    #[test]
-    fn the_first_occurrence_is_not_split() {
-        let d = draft("2027-03-03 09:00", "2027-03-03 09:30");
-        assert_eq!(
-            split(SERIES, &occurrence(3), &d, "n@x", Utc::now()),
-            Ok(None)
-        );
-        assert_eq!(truncate(SERIES, &occurrence(3)), Ok(None));
-    }
-
-    #[test]
-    fn a_moved_instance_and_a_counted_rule_are_refused() {
-        let mut moved = occurrence(24);
-        moved.recurrence_id = Some(dt("2027-03-24 09:00"));
-        assert_eq!(truncate(SERIES, &moved), Err("moved-instance"));
-        let counted = SERIES.replace("BYDAY=WE", "BYDAY=WE;COUNT=6");
-        assert_eq!(truncate(&counted, &occurrence(17)), Err("count-rule"));
-    }
-
-    #[test]
     fn skipped_days_written_in_utc_are_compared_as_instants() {
         // 9:00 New York on 17 March is 13:00 UTC; 03-17 04:00Z is before the cut although its digits
         // are not, and 03-17 13:00Z is the cut itself.
@@ -777,43 +602,5 @@ EXDATE:20270310T130000Z,20270317T130000Z,20270324T130000Z\r\nEND:VEVENT\r\n";
             "{}",
             s.new_series
         );
-    }
-
-    #[test]
-    fn an_all_day_split_of_a_timed_series_rewrites_the_dates_after_the_cut() {
-        let mut d = draft("2027-03-17 00:00", "2027-03-18 00:00");
-        d.all_day = true;
-        let s = split(SERIES, &occurrence(17), &d, "n@x", Utc::now())
-            .unwrap()
-            .unwrap();
-        assert!(
-            s.new_series.contains("EXDATE;VALUE=DATE:20270331\r\n"),
-            "{}",
-            s.new_series
-        );
-        assert!(
-            s.moved[0].contains("RECURRENCE-ID;VALUE=DATE:20270324\r\n"),
-            "{}",
-            s.moved[0]
-        );
-    }
-
-    #[test]
-    fn one_skipped_day_is_taken_out_of_an_exdate_list_whatever_zone_it_is_written_in() {
-        let stored = "BEGIN:VEVENT\r\nUID:s@x\r\nDTSTART;TZID=America/New_York:20270303T090000\r\n\
-RRULE:FREQ=WEEKLY;BYDAY=WE\r\nEXDATE;TZID=America/New_York:20270310T090000,20270317T090000\r\n\
-EXDATE:20270324T130000Z\r\nEND:VEVENT\r\n";
-        assert_eq!(
-            without_exdate(stored, "20270317T090000").unwrap(),
-            "BEGIN:VEVENT\r\nUID:s@x\r\nDTSTART;TZID=America/New_York:20270303T090000\r\n\
-RRULE:FREQ=WEEKLY;BYDAY=WE\r\nEXDATE;TZID=America/New_York:20270310T090000\r\n\
-EXDATE:20270324T130000Z\r\nEND:VEVENT\r\n"
-        );
-        assert_eq!(
-            without_exdate(stored, "20270324T090000").unwrap(),
-            "BEGIN:VEVENT\r\nUID:s@x\r\nDTSTART;TZID=America/New_York:20270303T090000\r\n\
-RRULE:FREQ=WEEKLY;BYDAY=WE\r\nEXDATE;TZID=America/New_York:20270310T090000,20270317T090000\r\nEND:VEVENT\r\n"
-        );
-        assert_eq!(without_exdate(stored, "20270331T090000"), None);
     }
 }

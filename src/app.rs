@@ -15,31 +15,43 @@ use cosmic::widget::text_editor::{self, Content};
 use cosmic::widget::toaster::{Toast, ToastId, Toasts};
 use cosmic::widget::{self};
 use cosmic::{Application, Element};
+use cosmic_ext_parts::search;
 use eds_calendar::loading;
 use eds_calendar::sign_in::SignIns;
 use reminders_core::quick;
 use reminders_core::settings::Settings;
 use reminders_core::smart::SmartList;
+use reminders_core::trash::{Entry, Trash};
 use reminders_core::{Due, Priority, Repeat, Task as Reminder, TaskList};
 
 use crate::fl;
-use crate::menus::Menus;
 use crate::view;
 use crate::worker::{self, Snapshot, Worker};
+use cosmic_ext_parts::menus::Menus;
 
 pub mod accounts;
 mod alerts;
+mod context;
+pub use context::{Context, RowAction};
 mod dialogs;
+mod drawers;
 mod due_field;
 pub use alerts::{Alerts, Silence, window_line};
 mod editing;
+mod history;
+mod leaving;
+mod list_order;
 mod lists;
 mod message;
 mod migrate;
 mod quick_add;
+pub mod repeat_ask;
 mod scene;
 mod store_open;
 mod stored;
+#[cfg(test)]
+pub(crate) mod testing;
+mod trash;
 mod update;
 mod writes;
 
@@ -47,6 +59,7 @@ pub use dialogs::DialogKind;
 pub use due_field::{DueField, Typing};
 
 pub use editing::SectionEdit;
+pub use history::Kind;
 pub use lists::{DeletedList, ListEdit};
 pub use message::*;
 pub use migrate::State as MigrateState;
@@ -61,6 +74,8 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(450);
 const TICK: Duration = Duration::from_secs(30);
 /// How long a closed window waits for an answer, beyond the wait for Evolution's notifier.
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
+/// How long a toast without Undo stays up.
+const NOTICE_FOR: Duration = Duration::from_secs(5);
 
 pub struct App {
     core: Core,
@@ -77,10 +92,16 @@ pub struct App {
     pub unread: Vec<String>,
     /// The lists not read since the start: they show what was kept of them and take no changes.
     pub stale: HashSet<String>,
+    /// The lists that cannot be deleted.
+    pub kept: HashSet<String>,
+    /// The list deletes not yet answered, by job: the number Undo takes and the list's name.
+    deleting: HashMap<usize, (u64, String)>,
     /// Counts the times the store's state was put on screen.
     pub news: u64,
     /// Counts the times a key chose or moved a reminder, which the list then scrolls to.
     pub shows: u64,
+    /// The reminder quick add saved last, which the list scrolls to while no row is selected.
+    pub added: Option<String>,
     /// The store is still being opened.
     pub opening: bool,
     pub loading_sign: loading::Sign,
@@ -98,13 +119,31 @@ pub struct App {
     pub eds_unreachable: bool,
     /// In a window too small for both, the sidebar is what shows.
     pub sidebar_open: bool,
+    /// The user put the sidebar away in a window wide enough for it.
+    pub sidebar_hidden: bool,
+    pub window_w: f32,
+    /// The search box of a narrow window was asked for.
+    pub search_open: bool,
     pub now: NaiveDateTime,
     pub nav: Nav,
     pub selected: Option<String>,
+    pub context: Context,
     pub search: String,
     /// Lists whose completed reminders are shown.
     pub completed_shown: HashSet<String>,
     pub quick: Option<Content>,
+    /// The phrases of quick add the user turned back into text.
+    pub quick_plain: Vec<String>,
+    /// What quick add held when it was closed with something typed: the next one opens with it.
+    quick_kept: Option<Content>,
+    /// The lines quick add has sent to the store and not heard of yet.
+    adding: Vec<quick_add::Adding>,
+    /// The words of lines that were not stored, kept until all of them have answered.
+    returned: Vec<String>,
+    /// Why the line in quick add is there again.
+    pub quick_failed: Option<String>,
+    /// The lists whose server did not take the last reminder added.
+    pub unreached: HashSet<String>,
     /// The day the keyboard is on in the date picker, while it is open.
     pub picker: Option<NaiveDate>,
     pub month_id: widget::Id,
@@ -130,9 +169,12 @@ pub struct App {
     pub edit_id: widget::Id,
     /// The title before it was edited in its row.
     edit_title: String,
-    /// What Undo puts back, for each toast that offers it.
-    undos: Undos<writes::Undo>,
+    history: history::History,
+    /// The reminder a click last checked off or deleted, and when.
+    clicked_away: Option<(String, std::time::Instant)>,
+    leaving: leaving::Leaving,
     drag: Option<editing::Drag>,
+    pub(crate) list_drag: Option<list_order::ListDrag>,
     last_click: Option<(String, std::time::Instant)>,
     /// The section whose name is being edited in its heading.
     pub section_edit: Option<SectionEdit>,
@@ -142,14 +184,30 @@ pub struct App {
     pub section_id: widget::Id,
     pub list_edit: Option<ListEdit>,
     pub list_name_id: widget::Id,
+    list_name_seq: u64,
+    /// The toasts on screen, and those already counted off.
+    toasts_up: usize,
+    toasts_gone: HashSet<ToastId>,
+    /// When each snoozed reminder returns (Unix seconds), as the alert service last said.
+    snoozed: HashMap<(String, String), i64>,
     /// The shortcuts or About drawer, when one is open.
     pub drawer: Option<Drawer>,
     about: cosmic::widget::about::About,
     deleted_lists: Undos<DeletedList>,
+    /// Recently deleted: the file, and what it held when last looked at, newest first.
+    pub(crate) trash: Trash,
+    pub deleted: Vec<Entry>,
+    /// The entries being restored, by job: the entry's id and the list it goes to.
+    restoring: HashMap<usize, (String, String)>,
+    /// What "Delete forever" is being asked about: one entry, or with `None` in it all of them.
+    pub purge_ask: Option<Option<String>>,
     /// New lists closed before they were added.
     dropped_lists: Undos<ListEdit>,
     pub keybinds: HashMap<KeyBind, MenuAction>,
     pub toasts: Toasts<Message>,
+    /// The notice about a repeat, and how many there have been.
+    pub repeat_ask: Option<repeat_ask::RepeatAsk>,
+    repeat_asks: u64,
     /// The accounts tool could not be started: the window tells how to install it.
     pub accounts_missing: bool,
     pub alerts: Alerts,
@@ -158,7 +216,7 @@ pub struct App {
     pub demo: bool,
     pub quick_id: widget::Id,
     pub search_id: widget::Id,
-    pub(crate) menus: Menus,
+    pub(crate) menus: Menus<Message>,
     deferred: Vec<Task<Message>>,
     save_seq: u64,
     unsaved: Option<String>,
@@ -237,7 +295,10 @@ fn about() -> cosmic::widget::about::About {
         ))
         .links([
             (fl!("about-repository"), repository.to_string()),
-            (fl!("about-support"), format!("{repository}/issues")),
+            (
+                fl!("about-feedback"),
+                cosmic_ext_parts::feedback::feedback_link("listastic", env!("CARGO_PKG_VERSION")),
+            ),
         ])
 }
 
@@ -245,6 +306,27 @@ fn about() -> cosmic::widget::about::About {
 fn editor_text(content: &Content) -> String {
     let text = content.text();
     text.strip_suffix('\n').unwrap_or(&text).to_string()
+}
+
+/// The message an event of the toolkit is for the window, if any.
+fn heard(e: IcedEvent, status: event::Status) -> Option<Message> {
+    match e {
+        IcedEvent::Keyboard(keyboard::Event::KeyPressed {
+            key,
+            modifiers,
+            repeat,
+            ..
+        }) => (!(repeat && crate::keys::once_a_press(modifiers, &key))).then_some(Message::Key {
+            key,
+            modifiers,
+            captured: status == event::Status::Captured,
+        }),
+        IcedEvent::Mouse(cosmic::iced::mouse::Event::ButtonReleased(
+            cosmic::iced::mouse::Button::Left,
+        )) => Some(Message::DragEnd),
+        IcedEvent::Window(cosmic::iced::window::Event::Focused) => Some(Message::Focused),
+        _ => None,
+    }
 }
 
 /// The repeat choices of the dropdown, in order, as rules. Index 0 is "Never".
@@ -298,6 +380,14 @@ impl App {
         });
     }
 
+    pub fn undoes(&self) -> Option<Kind> {
+        self.history.undoes()
+    }
+
+    pub fn redoes(&self) -> Option<Kind> {
+        self.history.redoes()
+    }
+
     pub fn list_of(&self, id: &str) -> Option<&TaskList> {
         self.lists.iter().find(|l| l.id == id)
     }
@@ -317,7 +407,14 @@ impl App {
         self.due_flush();
         self.flush();
         self.picker = None;
+        if uid.is_some() && uid != self.selected {
+            self.uncover_details();
+        }
         self.subtask_text.clear();
+        self.added = None;
+        if self.selected != uid {
+            self.history.seal();
+        }
         self.selected = uid;
         self.sync_edit_text();
         self.sync_notes();
@@ -385,12 +482,33 @@ impl App {
 
     /// Shows a message; the toast's timer task runs after the current update.
     fn toast(&mut self, text: String) -> Task<Message> {
-        let t = self
-            .toasts
-            .push(Toast::new(text).duration(Duration::from_secs(4)))
-            .map(cosmic::Action::App);
-        self.deferred.push(t);
+        self.push_toast(Toast::new(text).duration(NOTICE_FOR));
         Task::none()
+    }
+
+    fn push_toast(&mut self, toast: Toast<Message>) {
+        // The toasts keep five.
+        self.toasts_up = (self.toasts_up + 1).min(5);
+        let t = self.toasts.push(toast).map(cosmic::Action::App);
+        self.deferred.push(t);
+    }
+
+    fn close_toast(&mut self, id: ToastId) {
+        // A toast closed by hand is named again when its time runs out.
+        if self.toasts_gone.insert(id) {
+            self.toasts_up = self.toasts_up.saturating_sub(1);
+        }
+        self.toasts.remove(id);
+    }
+
+    /// Whether a toast lies over the bottom of the window.
+    pub fn toast_shown(&self) -> bool {
+        self.toasts_up > 0 || self.repeat_ask.is_some()
+    }
+
+    /// The plain toasts on screen.
+    pub fn plain_toasts(&self) -> usize {
+        self.toasts_up
     }
 
     /// A toast from code that does not return a task.
@@ -400,6 +518,7 @@ impl App {
 
     /// Saves a pending text edit now.
     pub fn flush(&mut self) {
+        self.save_list_edit();
         if let Some(uid) = self.unsaved.take() {
             self.save(&uid);
         }
@@ -520,22 +639,6 @@ impl App {
         })
     }
 
-    fn check(&mut self, uid: &str) {
-        self.flush();
-        let before = self.task(uid).filter(|t| !t.done).cloned();
-        self.check_off(uid);
-        // A finished reminder is under Completed; one that repeats has no other way back.
-        let left = self.task(uid).filter(|t| !t.done).cloned();
-        if let (Some(before), Some(left)) = (before, left)
-            && let Some(due) = left.due
-            && before.due != Some(due)
-        {
-            let when = crate::fmt::due_text(due, self.now, self.h24);
-            self.offer_undo(fl!("repeat-moved", when = when), vec![(before, Some(left))]);
-            self.sync_edit_text();
-        }
-    }
-
     fn check_off(&mut self, uid: &str) {
         let now = Utc::now();
         self.edit(uid, |t| {
@@ -574,9 +677,23 @@ impl App {
         let Some(uid) = self.selected.clone() else {
             return;
         };
+        let rows = self.visible_uids();
+        if !self.delete_uid(&uid) {
+            return;
+        }
         self.unsaved = None;
         self.editing = None;
-        self.delete_uid(&uid);
+        // In a narrow window the details cover the list, which comes back instead of another reminder.
+        if self.selected.is_some() || self.window_w < view::NARROW_W {
+            return;
+        }
+        let at = rows.iter().position(|u| *u == uid).unwrap_or(0);
+        let (before, from) = rows.split_at(at.min(rows.len()));
+        let next = from
+            .iter()
+            .chain(before.iter().rev())
+            .find(|u| self.task(u).is_some());
+        self.set_selected(next.cloned());
     }
 
     /// The selected reminder's due moved to `date`, its time kept.
@@ -587,19 +704,11 @@ impl App {
         }
     }
 
-    /// Whether the list that holds the reminder keeps a notify time.
-    fn notifies(&self, uid: &str) -> bool {
-        self.task(uid)
-            .and_then(|t| self.list_of(&t.list))
-            .is_some_and(|l| l.caps.notify)
-    }
-
     fn set_due(&mut self, due: Option<Due>) {
         let Some(uid) = self.selected.clone() else {
             return;
         };
-        let notifies = self.notifies(&uid);
-        self.edit(&uid, |t| t.set_due(due, notifies));
+        self.change_due(&uid, due);
         self.sync_edit_text();
     }
 
@@ -608,13 +717,12 @@ impl App {
         self.list_edit = None;
         self.mixing = None;
         self.drawer = Some(d);
-        self.core.set_show_context(true);
         Task::none()
     }
 
     /// Opens the drawer, or closes it when it is the one showing.
     fn toggle_drawer(&mut self, d: Drawer) -> Task<Message> {
-        if self.core.window.show_context && self.drawer == Some(d) {
+        if self.drawer == Some(d) {
             self.close_drawer();
             return Task::none();
         }
@@ -644,18 +752,66 @@ impl App {
     }
 
     fn close_drawer(&mut self) {
+        self.save_list_edit();
         self.drawer = None;
-        self.core.set_show_context(false);
+    }
+
+    /// Puts the keyboard in the search box, opening the one of a narrow window.
+    fn find(&mut self) -> Task<Message> {
+        self.sidebar_open = false;
+        if self.window_w < view::NARROW_W {
+            self.set_selected(None);
+        }
+        if matches!(self.search_form(), search::Form::Header(_)) {
+            return widget::text_input::focus(self.search_id.clone());
+        }
+        self.search_open = true;
+        // A box that was just opened has to be drawn before it can take the keyboard.
+        cosmic::task::future(async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            Message::FocusSearch
+        })
+    }
+
+    pub fn search_form(&self) -> search::Form {
+        search::form(self.window_w, self.search_open || !self.search.is_empty())
+    }
+
+    /// Escape in the search: the text goes first, then the box.
+    fn search_back(&mut self) {
+        if self.search.is_empty() {
+            self.search_open = false;
+        } else {
+            self.search.clear();
+        }
     }
 
     fn menu(&mut self, a: MenuAction) -> Task<Message> {
         match a {
-            MenuAction::NewReminder => {
-                self.quick.get_or_insert_with(Content::new);
-                widget::text_input::focus(self.quick_id.clone())
-            }
+            MenuAction::NewReminder => self.quick_open(),
             MenuAction::NewList => self.list_new(),
-            MenuAction::Find => widget::text_input::focus(self.search_id.clone()),
+            MenuAction::Row(a) => self.row_action(a),
+            MenuAction::EditList => match self.open_list().map(String::from) {
+                Some(id) => self.list_open(&id),
+                None => Task::none(),
+            },
+            MenuAction::DeleteList => match self.open_list().map(String::from) {
+                Some(id) => self.delete_list(&id),
+                None => Task::none(),
+            },
+            MenuAction::EditRowList => match self.context.list.clone() {
+                Some(id) => self.list_open(&id),
+                None => Task::none(),
+            },
+            MenuAction::DeleteRowList => match self.context.list.clone() {
+                Some(id) => self.delete_list(&id),
+                None => Task::none(),
+            },
+            MenuAction::Find => self.find(),
+            MenuAction::Sidebar => {
+                self.toggle_sidebar();
+                Task::none()
+            }
             MenuAction::Accounts => {
                 if let Err(e) = eds_calendar::open_online_accounts() {
                     log(&format!(
@@ -675,6 +831,15 @@ impl App {
                 }
                 Task::none()
             }
+            MenuAction::Undo => {
+                self.undo(None);
+                Task::none()
+            }
+            MenuAction::Redo => {
+                self.redo();
+                Task::none()
+            }
+            MenuAction::CopyReminder => self.copy_selected(),
             MenuAction::DeleteReminder => {
                 self.delete_selected();
                 Task::none()
@@ -735,6 +900,7 @@ impl Application for App {
         let settings = std::fs::read_to_string(settings_path())
             .map(|t| Settings::from_text(&t))
             .unwrap_or_default();
+        let trash = trash::open(&flags);
         let (menus, menu_actions) = Menus::new("listastic-menu");
         let mut app = App {
             core,
@@ -747,8 +913,11 @@ impl Application for App {
             tasks: snap.tasks,
             unread: snap.unread,
             stale: snap.stale.into_iter().collect(),
+            kept: Default::default(),
+            deleting: Default::default(),
             news: 0,
             shows: 0,
+            added: None,
             opening,
             loading_sign: loading::Sign::default(),
             started,
@@ -759,12 +928,22 @@ impl Application for App {
             _account_watch: None,
             eds_unreachable: false,
             sidebar_open: false,
+            sidebar_hidden: false,
+            window_w: DEFAULT_SIZE.0,
+            search_open: false,
             now,
             nav: Nav::Smart(SmartList::Today),
             selected: None,
+            context: Default::default(),
             search: String::new(),
             completed_shown: HashSet::new(),
             quick: None,
+            quick_kept: None,
+            quick_plain: Vec::new(),
+            adding: Vec::new(),
+            returned: Vec::new(),
+            quick_failed: None,
+            unreached: HashSet::new(),
             picker: None,
             month_id: widget::Id::new("date-month"),
             date_button_id: widget::Id::new("date-button"),
@@ -785,21 +964,34 @@ impl Application for App {
             editing: None,
             edit_id: widget::Id::new("row-title"),
             edit_title: String::new(),
-            undos: Undos::default(),
+            history: Default::default(),
+            clicked_away: None,
+            leaving: Default::default(),
             drag: None,
+            list_drag: None,
             last_click: None,
             section_edit: None,
             section_edit_id: widget::Id::new("section-rename"),
             section_text: None,
             section_id: widget::Id::new("section-name"),
             list_edit: None,
+            list_name_seq: 0,
+            toasts_up: 0,
+            toasts_gone: HashSet::new(),
+            snoozed: HashMap::new(),
             list_name_id: widget::Id::new("list-name"),
             deleted_lists: Undos::default(),
+            deleted: trash.entries(),
+            trash,
+            restoring: HashMap::new(),
+            purge_ask: None,
             dropped_lists: Undos::default(),
             drawer: None,
             about: about(),
             keybinds: keybinds(),
             toasts: Toasts::new(Message::CloseToast),
+            repeat_ask: None,
+            repeat_asks: 0,
             accounts_missing: false,
             alerts: Alerts::load(),
             quitting: false,
@@ -827,6 +1019,9 @@ impl Application for App {
             ],
         };
         app.core.set_keyboard_nav(true);
+        // No navigation bar of libcosmic's: without this a wide window keeps its margin at the left.
+        app.core.nav_bar_set_toggled(false);
+        app.order_lists();
         app.fix_nav();
         let mut focus = app.apply_scene();
         if let Some(text) = flags.quick {
@@ -846,7 +1041,7 @@ impl Application for App {
     }
 
     fn on_escape(&mut self) -> Task<Message> {
-        if self.menus.close() {
+        if self.menus.escape(false) {
             return Task::none();
         }
         if self.dialog_kind().is_some() {
@@ -866,48 +1061,15 @@ impl Application for App {
         } else if self.editing.is_some() {
             self.edit_done();
         } else if self.quick.is_some() {
-            self.quick = None;
+            self.quick_close();
         } else if self.selected.is_some() {
             self.set_selected(None);
         } else if self.sidebar_open {
             self.sidebar_open = false;
-        } else if !self.search.is_empty() {
-            self.search.clear();
+        } else {
+            self.search_back();
         }
         Task::none()
-    }
-
-    fn context_drawer(&self) -> Option<cosmic::app::context_drawer::ContextDrawer<'_, Message>> {
-        if !self.core.window.show_context {
-            return None;
-        }
-        if let Some(d) = self.drawer {
-            use cosmic::app::context_drawer::{about, context_drawer};
-            return Some(match d {
-                Drawer::Settings => context_drawer(view::settings(self), Message::DrawerClose)
-                    .title(fl!("settings-title")),
-                Drawer::About => about(
-                    &self.about,
-                    |url| Message::OpenUrl(url.to_string()),
-                    Message::DrawerClose,
-                ),
-                Drawer::Shortcuts => context_drawer(view::shortcuts(), Message::DrawerClose)
-                    .title(fl!("menu-shortcuts")),
-            });
-        }
-        let e = self.list_edit.as_ref()?;
-        let title = if e.id.is_some() {
-            fl!("list-edit-title")
-        } else {
-            fl!("list-new-title")
-        };
-        Some(
-            cosmic::app::context_drawer::context_drawer(
-                view::list_drawer(self, e),
-                Message::ListDrawerClose,
-            )
-            .title(title),
-        )
     }
 
     fn on_app_exit(&mut self) -> Option<Message> {
@@ -917,6 +1079,10 @@ impl Application for App {
     fn on_close_requested(&self, id: cosmic::iced::window::Id) -> Option<Message> {
         self.menus.closed(id);
         closing_ends_app(id, self.core.main_window_id()).then_some(Message::Menu(MenuAction::Close))
+    }
+
+    fn on_window_resize(&mut self, _id: cosmic::iced::window::Id, width: f32, _height: f32) {
+        self.window_w = width;
     }
 
     fn header_start(&self) -> Vec<Element<'_, Message>> {
@@ -933,20 +1099,7 @@ impl Application for App {
 
     fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
-            event::listen_with(|e, status, _| match e {
-                IcedEvent::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-                    Some(Message::Key {
-                        key,
-                        modifiers,
-                        captured: status == event::Status::Captured,
-                    })
-                }
-                IcedEvent::Mouse(cosmic::iced::mouse::Event::ButtonReleased(
-                    cosmic::iced::mouse::Button::Left,
-                )) => Some(Message::DragEnd),
-                IcedEvent::Window(cosmic::iced::window::Event::Focused) => Some(Message::Focused),
-                _ => None,
-            }),
+            event::listen_with(|e, status, _| heard(e, status)),
             cosmic::iced::time::every(TICK).map(|_| Message::Tick),
             // Both channels exist once the store is open.
             if self.opening {
@@ -963,11 +1116,13 @@ impl Application for App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        widget::toaster(&self.toasts, view::content(self))
+        let content = view::with_repeat_notice(self, view::content(self));
+        self.with_drawer(widget::toaster(&self.toasts, content))
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.update_inner(message);
+        self.check_ask();
         let sign = self.watch_loading();
         Task::batch([task, sign].into_iter().chain(self.deferred.drain(..)))
     }
@@ -980,8 +1135,7 @@ impl App {
         let Some(uid) = self.selected.clone() else {
             return;
         };
-        let notifies = self.notifies(&uid);
-        self.edit(&uid, |t| t.set_due(Some(due), notifies));
+        self.change_due(&uid, Some(due));
         self.date_text = crate::fmt::detail_date(date);
         self.typing = Default::default();
         self.time_text = due
@@ -997,15 +1151,6 @@ mod tests {
     use cosmic::iced::window::Id;
 
     #[test]
-    fn each_toast_undoes_its_own_change() {
-        let mut u = Undos::default();
-        let (a, b) = (u.add("a"), u.add("b"));
-        assert_eq!(u.take(a), Some("a"));
-        assert_eq!(u.take(a), None, "once");
-        assert_eq!(u.take(b), Some("b"));
-    }
-
-    #[test]
     fn only_the_main_window_closing_ends_the_app() {
         let main = Id::unique();
         let popup = Id::unique();
@@ -1015,5 +1160,33 @@ mod tests {
             "a popup menu closing must not end the app"
         );
         assert!(closing_ends_app(popup, None));
+    }
+}
+
+#[cfg(test)]
+mod heard_tests {
+    use super::*;
+    use cosmic::iced::keyboard::key::{Code, Named, Physical};
+
+    #[test]
+    fn a_held_delete_or_space_reaches_the_window_once() {
+        let press = |key: Key, repeat| {
+            let e = IcedEvent::Keyboard(keyboard::Event::KeyPressed {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: Physical::Code(Code::Delete),
+                location: keyboard::Location::Standard,
+                modifiers: Modifiers::empty(),
+                text: None,
+                repeat,
+            });
+            heard(e, event::Status::Ignored).is_some()
+        };
+        for key in [Key::Named(Named::Delete), Key::Character(" ".into())] {
+            assert!(press(key.clone(), false));
+            assert!(!press(key, true));
+        }
+        // A held arrow still walks the list.
+        assert!(press(Key::Named(Named::ArrowDown), true));
     }
 }

@@ -7,7 +7,7 @@ ConditionEnvironment=XDG_CURRENT_DESKTOP=COSMIC
 
 [Service]
 Type=dbus
-BusName=io.github.prestonbrown.cosmic_ext_alerts
+BusName=dev.kuiperbelt.Alerts
 ExecStart=/usr/bin/cosmic-ext-alerts
 Restart=on-failure
 RestartSec=5

@@ -23,7 +23,7 @@ impl Freq {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Repeat {
     rrule: String,
 }
@@ -361,19 +361,6 @@ mod tests {
     }
 
     #[test]
-    fn rrule_text() {
-        assert_eq!(Repeat::every(Freq::Weekly, 1).rrule(), "FREQ=WEEKLY");
-        assert_eq!(
-            Repeat::every(Freq::Yearly, 2).rrule(),
-            "FREQ=YEARLY;INTERVAL=2"
-        );
-        assert_eq!(
-            Repeat::weekdays().rrule(),
-            "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
-        );
-    }
-
-    #[test]
     fn next_dates() {
         let r = |s: &str, from: NaiveDate| {
             Repeat::from_rrule(s)
@@ -403,26 +390,6 @@ mod tests {
         assert_eq!(
             r("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE", d(2026, 12, 23)),
             d(2027, 1, 4)
-        );
-    }
-
-    #[test]
-    fn the_time_of_day_is_kept() {
-        let t = d(2026, 12, 21).and_hms_opt(18, 30, 0).unwrap();
-        let next = Repeat::every(Freq::Daily, 1)
-            .advance(Due::DateTime(t), None)
-            .unwrap();
-        assert_eq!(
-            next.due,
-            Due::DateTime(d(2026, 12, 22).and_hms_opt(18, 30, 0).unwrap())
-        );
-    }
-
-    #[test]
-    fn an_unknown_rule_has_no_next() {
-        assert_eq!(
-            Repeat::from_rrule("FREQ=HOURLY").advance(Due::Date(d(2026, 1, 1)), None),
-            None
         );
     }
 

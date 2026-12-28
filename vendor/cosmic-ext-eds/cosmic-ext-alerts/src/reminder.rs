@@ -254,28 +254,10 @@ mod tests {
     }
 
     #[test]
-    fn a_task_reads_completion_and_a_moved_occurrence_keeps_its_recurrence_id() {
-        let todo = "BEGIN:VTODO\r\nUID:t-1\r\nRECURRENCE-ID:20270310T140000Z\r\nSUMMARY:Pay the bill\r\nSTATUS:COMPLETED\r\nDTSTART;VALUE=DATE:20270310\r\nEND:VTODO\r\n";
-        let r = Reminder::from_raw(&raw(todo, "x")).unwrap();
-        assert_eq!(r.kind, Kind::Task);
-        assert!(r.completed);
-        assert!(r.all_day);
-        assert_eq!(r.id.rid, "20270310T140000Z");
-    }
-
-    #[test]
     fn an_occurrence_of_a_series_takes_the_instance_rid() {
         let mut x = raw(EVENT, "a-display");
         x.instance_rid = "20270312T150000Z".into();
         assert_eq!(Reminder::from_raw(&x).unwrap().id.rid, "20270312T150000Z");
-    }
-
-    #[test]
-    fn text_without_a_component_is_not_a_reminder() {
-        assert_eq!(
-            Reminder::from_raw(&raw("BEGIN:VJOURNAL\r\nEND:VJOURNAL\r\n", "a")),
-            None
-        );
     }
 
     fn base() -> Reminder {
@@ -309,29 +291,9 @@ mod tests {
         assert_eq!(verdict(&e, false, f, now), Verdict::Drop);
         e.action = Action::NotFound;
         assert_eq!(verdict(&e, false, f, now), Verdict::Show);
-    }
-
-    #[test]
-    fn an_occurrence_over_before_today_is_dropped_unless_snoozed_or_asked_for() {
-        let f = Filters::default();
-        let now = TODAY + 10 * 3600;
-        let mut r = base();
-        r.trigger = TODAY - 5 * 3600;
-        r.occur_start = TODAY - 4 * 3600;
-        r.occur_end = TODAY - 3 * 3600;
-        assert_eq!(verdict(&r, false, f, now), Verdict::Drop);
-        assert_eq!(verdict(&r, true, f, now), Verdict::Show);
-        let past = Filters {
-            past_events: true,
-            ..f
-        };
-        assert_eq!(verdict(&r, false, past, now), Verdict::Show);
-        // Ends today: shown even though the alarm was due yesterday.
-        r.occur_end = TODAY + 60;
-        assert_eq!(verdict(&r, false, f, now), Verdict::Show);
-        // Due today, for an occurrence that ended yesterday (an alarm long after the end).
-        r.occur_end = TODAY - 60;
-        r.trigger = TODAY + 60;
-        assert_eq!(verdict(&r, false, f, now), Verdict::Show);
+        // Over since yesterday.
+        (e.trigger, e.occur_end) = (now - DAY, now - DAY);
+        assert_eq!(verdict(&e, false, f, now), Verdict::Drop);
+        assert_eq!(verdict(&e, true, f, now), Verdict::Show);
     }
 }

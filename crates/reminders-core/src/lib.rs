@@ -18,10 +18,12 @@ pub mod plan;
 pub mod quick;
 pub mod quick_event;
 pub mod repeat;
+pub mod rhythm;
 pub mod series;
 pub mod settings;
 pub mod smart;
 pub mod store;
+pub mod trash;
 
 pub use change::{Change, Merged, Refused};
 pub use extras::Extras;

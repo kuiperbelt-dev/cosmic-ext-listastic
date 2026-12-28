@@ -235,18 +235,25 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "cosmic-ext-alerts"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-channel",
+ "async-io",
  "chrono",
  "chrono-tz",
+ "cosmic-ext-new-id",
  "eds-calendar",
+ "futures-lite",
  "libc",
  "reminders-core",
  "serde",
  "tempfile",
  "zbus",
 ]
+
+[[package]]
+name = "cosmic-ext-new-id"
+version = "0.1.0"
 
 [[package]]
 name = "crossbeam-utils"
@@ -611,7 +618,6 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "chrono-tz",
- "tempfile",
 ]
 
 [[package]]

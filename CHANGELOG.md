@@ -1,5 +1,60 @@
 # Listastic changelog
 
+## 0.1.2 (2026-12-28)
+
+- A new application ID, `dev.kuiperbelt.Listastic`, and a new icon. Your lists, settings and pin stay.
+- Checking off a Google task asks whether it repeats, when earlier copies show a rhythm, or offers Repeat.
+- Scheduled lists overdue reminders together at the top, and shows the year for dates in other years.
+- An alert has one snooze button, 10 minutes, instead of three.
+- Settings, keyboard shortcuts, About and a list's details open beside the reminders where the window has room.
+- Recently deleted: what you delete can be brought back for 30 days.
+- A new sidebar, with a button and F9 to show or hide it.
+- Drag a list in the sidebar to change the order of an account's lists.
+- Search is in the Edit menu, and a narrow window has a magnifier for it. New is in the header at every width.
+- The menus show check marks for the sidebar and completed reminders.
+- Delete buttons are gray with a trash icon.
+- Empty views have an icon and, where it helps, a button.
+- Copy a reminder (Ctrl+C) and paste it as text.
+- About has a link to send feedback.
+- A checked reminder stays in view for a second before it leaves.
+- Notices with Undo stay 15 seconds, the others 5.
+- Moving a reminder to a list out of view closes its details.
+- The question about a repeat no longer touches the notices under it.
+- Quick add stays open after Enter for the next reminder, and Escape keeps a line not yet added.
+- A reminder a server does not take comes back into quick add, and its list gets a warning sign.
+- A new reminder goes to the list used last, before that to a list of an online account. A default list you chose stays.
+- A typed time sets an alert in Google lists too. This computer shows it; a phone does not.
+- A reminder written in Today is due today.
+- A # word that names no list stays in the title.
+- Quick add always shows the due date, says when it cannot read one, and reads "in two weeks" and "2027-04-15".
+- "at 3 stores" and "Sunday school" are no longer taken as a time and a date.
+- Undo and Redo, in the Edit menu and on Ctrl+Z, for checking off, moving, deleting and date changes.
+- Checking off a reminder checks off its subtasks, and Undo brings them all back.
+- The button that closes the due window is called Close.
+- Search ignores accents and finds the words in any order.
+- A list is only said to be deleted once it is. Delete list is grayed out where it cannot be done.
+- A held Delete or space key, or a double click on a circle or Delete, takes one reminder.
+- In a window about 920 wide the sidebar folds away while a reminder's details are open, so the list can be read.
+- Deleting a reminder selects the next one.
+- Quick add's List line has one dot, the list's color.
+- → or Ctrl+E goes from a reminder to its details, Tab passes the list in one step, and an open dropdown keeps the keys.
+- Quick add reads "tomorow", "this weekend", "3p" and "every last friday". A click on a colored word turns it back into text.
+- A reminder with a date and no time can notify at 9:00 on the day or the day before.
+- In Today, reminders with no time are listed first, under Any time.
+- Overdue can be folded away, and stays so.
+- Edit list has no Save button: changes act at once.
+- Search lists open reminders first, and Down or Enter goes to the first one.
+- A snoozed reminder says until when.
+- Pale list colors and the icons on dark ones can be read.
+- Long list names end in "…" in reminder rows and dropdowns.
+- A note has its own icon, and the subtask count no longer looks like a fold arrow.
+- Toasts no longer cover New or quick add, and copying a reminder says "Copied".
+- The heading counts open reminders, as the sidebar does.
+- The line naming the list at the bottom of the details is gone.
+- Right-click a reminder to check it off, flag, move, copy or delete it, and a list to edit or delete it. The menus have New list, Edit list and Delete list.
+- On Fedora, the command offered for installing Online Accounts uses dnf, not apt.
+- Messages in plain words.
+
 ## 0.1.1 (2026-12-26)
 
 - Undo after deleting a repeating reminder or its list, and moving one to another list, keep the dates you had changed.

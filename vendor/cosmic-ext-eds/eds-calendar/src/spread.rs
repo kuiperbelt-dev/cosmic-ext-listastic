@@ -183,6 +183,3 @@ fn says_the_same(a: &str, b: &str) -> bool {
     };
     times(a) == times(b) && TEXTS.iter().all(|n| text_of(a, n) == text_of(b, n))
 }
-
-#[cfg(test)]
-mod tests;

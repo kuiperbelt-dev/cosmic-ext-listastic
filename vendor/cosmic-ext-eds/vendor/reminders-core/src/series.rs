@@ -61,7 +61,7 @@ pub struct Series {
     /// The date of the entry; with a time when one is kept.
     pub next: Due,
     /// Minutes before the due time to notify.
-    pub notify: Option<u32>,
+    pub notify: Option<i32>,
     /// See `Step::anchor_day`.
     pub anchor_day: Option<u32>,
 }
@@ -76,7 +76,7 @@ pub struct Followed {
     pub anchor_day: Option<u32>,
     /// The time of day and notify time the task shows, to tell a changed one from an unchanged one.
     pub time: Option<NaiveTime>,
-    pub notify: Option<u32>,
+    pub notify: Option<i32>,
     /// Which of the two the series gave the task; they are not its own.
     pub gave_time: bool,
     pub gave_notify: bool,

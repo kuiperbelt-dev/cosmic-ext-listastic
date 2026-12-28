@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use zbus::blocking::{Connection, MessageIterator, fdo::DBusProxy};
 use zbus::message::Type as MessageType;
@@ -15,14 +15,16 @@ use zbus::names::BusName;
 use zbus::zvariant::Value;
 use zbus::{MatchRule, fdo::RequestNameFlags, fdo::RequestNameReply};
 
+use crate::asker::{self, Asker};
 use crate::cards::Spec;
 use crate::handoff::{EAN_NAME, is_ean};
-use crate::settings::APP_ID;
+use crate::settings::{APP_ID, OLD_APP_ID};
+use eds_calendar::alerts::ADDRESSES;
 
 pub const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long an app's call waits for the held reminders to be read. The apps give up after 5 s.
+/// How long an app's call may take before it is refused. The apps give up after 5 s.
 const ANSWER_WITHIN: Duration = Duration::from_secs(4);
 
 /// Something that happened on the bus.
@@ -42,17 +44,13 @@ pub enum Signal {
     Owner { name: String, owner: Option<String> },
 }
 
-pub const PATH: &str = "/io/github/prestonbrown/cosmic_ext_alerts";
-
 /// What an app asked for through the service's own interface.
 pub struct Call {
     /// Tasks as (source UID, task UID).
     pub tasks: Vec<(String, String)>,
     /// Snooze until this time in Unix seconds; none dismisses.
     pub until: Option<i64>,
-    /// Takes the number of reminders matched; none when they could not be read by `answer_by`.
-    pub reply: async_channel::Sender<Option<u32>>,
-    pub answer_by: Instant,
+    pub asker: Asker,
 }
 
 struct Apps(Sender<Call>);
@@ -64,25 +62,24 @@ impl Apps {
         tasks: Vec<(String, String)>,
         until: Option<i64>,
     ) -> zbus::fdo::Result<u32> {
-        let (reply, count) = async_channel::bounded(1);
+        let (asker, answer) = asker::ask(ANSWER_WITHIN);
         let gone = || zbus::fdo::Error::Failed("the service is stopping".into());
         self.0
             .send(Call {
                 tasks,
                 until,
-                reply,
-                answer_by: Instant::now() + ANSWER_WITHIN,
+                asker,
             })
             .map_err(|_| gone())?;
-        count
-            .recv()
+        answer
+            .get()
             .await
             .map_err(|_| gone())?
             .ok_or_else(|| zbus::fdo::Error::Failed("the reminders are not read yet".into()))
     }
 }
 
-#[zbus::interface(name = "io.github.prestonbrown.CosmicExtAlerts1")]
+#[zbus::interface(name = "dev.kuiperbelt.Alerts1")]
 impl Apps {
     async fn snooze(&self, tasks: Vec<(String, String)>, until: i64) -> zbus::fdo::Result<u32> {
         self.ask(tasks, Some(until)).await
@@ -90,6 +87,29 @@ impl Apps {
 
     async fn dismiss(&self, tasks: Vec<(String, String)>) -> zbus::fdo::Result<u32> {
         self.ask(tasks, None).await
+    }
+
+    /// The snoozed reminders, as (source UID, task UID, when each returns in Unix seconds).
+    async fn snoozed(&self) -> Vec<(String, String, i64)> {
+        crate::snoozed::current(chrono::Utc::now().timestamp())
+    }
+}
+
+/// The same methods for apps of the releases before.
+struct OldApps(Apps);
+
+#[zbus::interface(name = "io.github.prestonbrown.CosmicExtAlerts1")]
+impl OldApps {
+    async fn snooze(&self, tasks: Vec<(String, String)>, until: i64) -> zbus::fdo::Result<u32> {
+        self.0.ask(tasks, Some(until)).await
+    }
+
+    async fn dismiss(&self, tasks: Vec<(String, String)>) -> zbus::fdo::Result<u32> {
+        self.0.ask(tasks, None).await
+    }
+
+    async fn snoozed(&self) -> Vec<(String, String, i64)> {
+        self.0.snoozed().await
     }
 }
 
@@ -115,6 +135,18 @@ fn fdo_name(e: &zbus::fdo::Error) -> &'static str {
     }
 }
 
+/// The XDG data folders, the user's first.
+fn data_dirs() -> Vec<std::path::PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let user = var("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| var("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")));
+    let system = var("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    user.into_iter()
+        .chain(std::env::split_paths(&system))
+        .collect()
+}
+
 pub struct Bus {
     conn: Connection,
 }
@@ -127,19 +159,27 @@ impl Bus {
     pub fn session(calls: Sender<Call>) -> zbus::Result<Bus> {
         let conn = zbus::blocking::connection::Builder::session()?
             .method_timeout(CALL_TIMEOUT)
-            .serve_at(PATH, Apps(calls))?
+            .serve_at(ADDRESSES[0].path, Apps(calls.clone()))?
+            .serve_at(ADDRESSES[1].path, OldApps(Apps(calls)))?
             .build()?;
         Ok(Bus { conn })
     }
 
-    /// Takes the service's own name. False when another copy holds it: two copies would alert twice.
+    /// Takes the service's names. False when another copy holds one: two copies would alert twice. A copy of an
+    /// earlier release takes only the old name, which is therefore taken first; the current one is taken last,
+    /// so that a unit waiting for it is ready for calls on both.
     pub fn claim(&self) -> zbus::Result<bool> {
-        let reply = DBusProxy::new(&self.conn)?
-            .request_name(APP_ID.try_into()?, RequestNameFlags::DoNotQueue.into())?;
-        Ok(matches!(
-            reply,
-            RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner
-        ))
+        let dbus = DBusProxy::new(&self.conn)?;
+        for name in [OLD_APP_ID, APP_ID] {
+            let reply = dbus.request_name(name.try_into()?, RequestNameFlags::DoNotQueue.into())?;
+            if !matches!(
+                reply,
+                RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner
+            ) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub fn owner(&self, name: &str) -> Option<String> {
@@ -221,7 +261,8 @@ impl Bus {
             .flat_map(|(k, l)| [k.as_str(), l.as_str()])
             .collect();
         let mut hints: HashMap<&str, Value> = HashMap::new();
-        hints.insert("desktop-entry", Value::from(spec.app));
+        let id = crate::cards::desktop_id(spec.app, &data_dirs());
+        hints.insert("desktop-entry", Value::from(id));
         let app_name = if spec.app == crate::cards::CALENDAR_APP {
             "Calendar"
         } else {
@@ -235,7 +276,7 @@ impl Bus {
             &(
                 app_name,
                 replaces,
-                spec.app,
+                id,
                 spec.summary.as_str(),
                 spec.body.as_str(),
                 actions,

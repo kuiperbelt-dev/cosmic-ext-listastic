@@ -9,15 +9,14 @@ pub mod accounts_view;
 pub mod alerts;
 pub mod app;
 pub mod cli;
+mod copy;
 pub mod demo;
 pub mod due;
 pub mod eds_store;
 pub mod fl;
 pub mod fmt;
 pub mod keys;
-mod menus;
 pub mod migrate_view;
-mod named;
 pub mod quick_view;
 mod repeat_words;
 pub mod view;
@@ -25,7 +24,9 @@ pub mod worker;
 
 /// The name shown to people. Also in the .desktop and metainfo files.
 pub const APP_NAME: &str = "Listastic";
-pub const APP_ID: &str = "io.github.prestonbrown.cosmic_ext_listastic";
+pub const APP_ID: &str = "dev.kuiperbelt.Listastic";
+/// The ID up to version 0.1.1. Data folders made with those versions name it.
+pub const OLD_APP_ID: &str = "io.github.prestonbrown.cosmic_ext_listastic";
 
 /// Ends the process, once everything is stored. Closing the last window through the toolkit can crash: it
 /// frees the Wayland connection while its Wayland thread is still cleaning up popups and cursors.
@@ -65,6 +66,18 @@ pub fn data_dir() -> std::path::PathBuf {
         })
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     base.join(APP_ID).join("lists")
+}
+
+/// Takes along the folders of the earlier ID. Call before anything reads or makes them.
+pub fn take_over() {
+    use cosmic_ext_new_id::{Carried, carry, home_folders};
+    if let Carried::Failed(e) = carry(&home_folders(OLD_APP_ID, APP_ID)) {
+        say!(
+            "{} the folders of the earlier version were not taken over: {:?}",
+            clock(),
+            e.kind()
+        );
+    }
 }
 
 /// Local time now, or the moment in `LISTASTIC_NOW` (`2026-12-21T08:00`) so screenshots do not drift.

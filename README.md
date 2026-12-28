@@ -51,7 +51,9 @@ Press Ctrl+N and type a reminder on one line. You see what it understood before 
 |---|---|
 | Space | Check it off |
 | Enter | Change its title |
+| Ctrl+E | Go to its details |
 | Ctrl+F | Search |
+| Ctrl+Z | Undo |
 | Ctrl+? | All keys |
 
 You can add and check off reminders from a script too; see `man cosmic-ext-listastic`.
@@ -72,8 +74,8 @@ Listastic doesn't collect anything and makes no network connections of its own. 
 
 | Where | What |
 |---|---|
-| `~/.local/share/io.github.prestonbrown.cosmic_ext_listastic/` | Settings, and what your account can't store |
-| `~/.cache/io.github.prestonbrown.cosmic_ext_listastic/` | A copy of the open reminders with titles and notes, so the window has something to show at once. Only you can read it |
+| `~/.local/share/dev.kuiperbelt.Listastic/` | Settings, and what your account can't store |
+| `~/.cache/dev.kuiperbelt.Listastic/` | A copy of the open reminders with titles and notes, so the window has something to show at once. Only you can read it |
 | `~/.local/state/cosmic-ext-alerts/` | Which reminders were shown or snoozed |
 
 ## Build it yourself

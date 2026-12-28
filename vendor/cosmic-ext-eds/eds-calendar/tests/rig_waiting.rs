@@ -8,19 +8,8 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::draft;
-use common::gym::{Place, gym, plain, remote};
+use common::gym::{Place, remote};
 use eds_calendar::{Config, Event, Handle, Op, Repeat, Reply, Request, Scope, start};
-
-#[derive(Clone, Copy, Debug)]
-enum Second {
-    TitleOfADay,
-    DeleteADay,
-    FollowingHour,
-    DeleteAll,
-}
-use Second::{DeleteADay, DeleteAll, FollowingHour, TitleOfADay};
-
-const SECONDS: [Second; 4] = [TitleOfADay, DeleteADay, FollowingHour, DeleteAll];
 
 fn worker(at: &Place) -> Handle {
     start(Config {
@@ -93,71 +82,6 @@ fn hour_later(at: &Place) -> Op {
     modify(at, at.on("gym", 8), Scope::All, 1, "Gym")
 }
 
-/// `second`, made from what the window shows.
-fn second(at: &Place, worker: &Handle, second: Second) -> Op {
-    let day = shown(at, worker, "gym", 10);
-    assert_eq!(
-        day.start.format("%H").to_string(),
-        "10",
-        "the save is shown"
-    );
-    let remove = |scope| Op::Remove {
-        source: at.source.clone(),
-        occurrence: Box::new(day.clone()),
-        scope,
-    };
-    match second {
-        TitleOfADay => modify(at, day, Scope::This, 0, "One"),
-        DeleteADay => remove(Scope::This),
-        FollowingHour => modify(at, day, Scope::Following, 1, "Gym"),
-        DeleteAll => remove(Scope::All),
-    }
-}
-
-/// The server leaves the changed day Twelve out, and its reads show that only after a while.
-#[test]
-fn an_edit_made_before_the_save_was_taken_back_is_not_written() {
-    for edit in SECONDS {
-        let at = remote();
-        let worker = worker(&at);
-        at.add("gym", "");
-        at.control("lag", Some("2"));
-        at.control("forget", Some("SUMMARY:Twelve"));
-        send(&worker, 1, hour_later(&at));
-        assert_eq!(answer(&worker), (1, Ok(())), "{edit:?}");
-        at.control("forget", None);
-        at.control("lag", None);
-        send(&worker, 2, second(&at, &worker, edit));
-        let not_kept = || Err("not-kept".to_string());
-        assert_eq!(answer(&worker), (1, not_kept()), "{edit:?}");
-        assert_eq!(answer(&worker), (2, not_kept()), "{edit:?}");
-        assert_eq!(at.held("gym"), plain(&gym("gym", "")), "{edit:?}");
-        // The next edit is made on what is there.
-        send(&worker, 3, hour_later(&at));
-        assert_eq!(answer(&worker), (3, Ok(())), "{edit:?}");
-    }
-}
-
-/// The server answers every read with the event from before the save, for longer than anyone looks.
-#[test]
-fn an_edit_of_an_event_that_stays_as_it_was_is_not_written() {
-    for edit in SECONDS {
-        let at = remote();
-        let worker = worker(&at);
-        at.add("gym", "");
-        at.control("lag", Some("60 first"));
-        send(&worker, 1, hour_later(&at));
-        assert_eq!(answer(&worker), (1, Ok(())), "{edit:?}");
-        let puts = at.puts().len();
-        send(&worker, 2, second(&at, &worker, edit));
-        let not_kept = || Err("not-kept".to_string());
-        assert_eq!(answer(&worker), (1, not_kept()), "{edit:?}");
-        assert_eq!(answer(&worker), (2, not_kept()), "{edit:?}");
-        assert_eq!(at.puts().len(), puts, "{edit:?}");
-        assert!(!at.held("gym").is_empty(), "{edit:?}");
-    }
-}
-
 /// The edit was sent while the save was still being written.
 #[test]
 fn an_edit_behind_a_save_that_failed_is_not_written() {
@@ -194,58 +118,4 @@ fn edits_wait_for_a_save_that_shows_up_late_and_keep_their_order() {
     let held = at.held("gym").join("\n");
     assert!(held.contains("SUMMARY:Two") && !held.contains("SUMMARY:One"));
     assert_eq!(held.matches("20270310T").count(), 3, "{held}");
-}
-
-#[test]
-fn other_events_and_reads_do_not_wait() {
-    let at = remote();
-    let worker = worker(&at);
-    at.add("gym", "");
-    at.add("swim", "");
-    at.control("lag", Some("60 first"));
-    send(&worker, 1, hour_later(&at));
-    assert_eq!(answer(&worker), (1, Ok(())));
-    let asked = Instant::now();
-    send(&worker, 2, second(&at, &worker, TitleOfADay));
-    let swim = shown(&at, &worker, "swim", 10);
-    let read = asked.elapsed();
-    assert!(read < Duration::from_secs(10), "read after {read:?}");
-    let remove = Op::Remove {
-        source: at.source.clone(),
-        occurrence: Box::new(swim),
-        scope: Scope::All,
-    };
-    send(&worker, 3, remove);
-    assert_eq!(answer(&worker), (3, Ok(())));
-    let written = asked.elapsed();
-    assert!(
-        written < Duration::from_secs(3),
-        "written after {written:?}"
-    );
-}
-
-/// What another device wrote tells at once how the save ended.
-#[test]
-fn an_edit_ends_the_wait_when_another_device_has_changed_the_event() {
-    let at = remote();
-    let worker = worker(&at);
-    at.add("gym", "");
-    let before = at.puts().len();
-    send(&worker, 1, hour_later(&at));
-    assert_eq!(answer(&worker), (1, Ok(())));
-    let writes = at.puts().len() - before;
-    at.remove("gym");
-    at.add("gym", "");
-    let moved = format!("{writes}|20270312T160000=>20270312T163000");
-    at.control("after", Some(&moved));
-    send(&worker, 2, hour_later(&at));
-    assert_eq!(answer(&worker), (2, Ok(())));
-    let asked = Instant::now();
-    send(&worker, 3, second(&at, &worker, TitleOfADay));
-    assert_eq!(answer(&worker), (2, Err("changed-there".into())));
-    assert_eq!(answer(&worker), (3, Ok(())));
-    let took = asked.elapsed();
-    assert!(took < Duration::from_secs(8), "written after {took:?}");
-    let held = at.held("gym").join("\n");
-    assert!(held.contains("T163000") && held.contains("SUMMARY:One"));
 }

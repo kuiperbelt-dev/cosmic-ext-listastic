@@ -1,5 +1,5 @@
 [workspace]
 resolver = "3"
 members = ["eds-calendar", "cosmic-ext-alerts"]
-# Built by each app that uses them, with that app's libcosmic.
-exclude = ["account-bar", "anchored", "mini-month"]
+# Built by each app that uses them, with that app's libcosmic. Vendored copies are tested where they come from.
+exclude = ["account-bar", "anchored", "mini-month", "vendor"]

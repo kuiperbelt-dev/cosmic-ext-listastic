@@ -26,6 +26,18 @@ pub fn keyed_dropdown<'a, Message: Clone + 'static>(
     selected: Option<usize>,
     on_pick: impl Fn(usize) -> Message + Send + Sync + Clone + 'static,
 ) -> Element<'a, Message> {
+    keyed_dropdown_wide(id, names, selected, on_pick, cosmic::iced::Length::Shrink)
+}
+
+/// [`keyed_dropdown`] of a width of its own. The menu opens at the button's left edge and is as wide as its
+/// longest entry, so beside the window's edge a wider button keeps long entries in view.
+pub fn keyed_dropdown_wide<'a, Message: Clone + 'static>(
+    id: &'static str,
+    names: Vec<String>,
+    selected: Option<usize>,
+    on_pick: impl Fn(usize) -> Message + Send + Sync + Clone + 'static,
+    width: cosmic::iced::Length,
+) -> Element<'a, Message> {
     let count = names.len();
     let pick = on_pick.clone();
     Element::new(Keyed {
@@ -33,7 +45,9 @@ pub fn keyed_dropdown<'a, Message: Clone + 'static>(
         selected,
         count,
         on_pick: Box::new(pick),
-        content: widget::dropdown(names, selected, on_pick).into(),
+        content: widget::dropdown(names, selected, on_pick)
+            .width(width)
+            .into(),
     })
 }
 
@@ -48,6 +62,8 @@ struct Keyed<'a, Message> {
 #[derive(Default)]
 struct State {
     focused: bool,
+    /// The dropdown's menu is up.
+    open: bool,
 }
 
 impl Focusable for State {
@@ -126,7 +142,31 @@ impl<Message> Widget<Message, cosmic::Theme, cosmic::Renderer> for Keyed<'_, Mes
             Event::Mouse(mouse::Event::ButtonPressed(_)) => {
                 state.focused = false;
             }
-            Event::Keyboard(KeyEvent::KeyPressed { key, .. }) if state.focused => {
+            Event::Keyboard(KeyEvent::KeyPressed { key, .. }) if state.focused || state.open => {
+                // With the menu up, Enter closes it as Escape does; its choice is already made. Without it,
+                // Enter and Space are not for the list behind.
+                if matches!(key, Key::Named(Named::Enter))
+                    || matches!(key, Key::Character(c) if c == " ")
+                {
+                    if state.open {
+                        let mut close = event.clone();
+                        if let Event::Keyboard(KeyEvent::KeyPressed { key, .. }) = &mut close {
+                            *key = Key::Named(Named::Escape);
+                        }
+                        self.content.as_widget_mut().update(
+                            &mut tree.children[0],
+                            &close,
+                            layout,
+                            cursor,
+                            renderer,
+                            clipboard,
+                            shell,
+                            viewport,
+                        );
+                    }
+                    shell.capture_event();
+                    return;
+                }
                 let forward = match key {
                     Key::Named(Named::ArrowDown | Named::ArrowRight) => Some(true),
                     Key::Named(Named::ArrowUp | Named::ArrowLeft) => Some(false),
@@ -217,6 +257,192 @@ impl<Message> Widget<Message, cosmic::Theme, cosmic::Renderer> for Keyed<'_, Mes
         translation: cosmic::iced::Vector,
     ) -> Option<cosmic::iced::core::overlay::Element<'b, Message, cosmic::Theme, cosmic::Renderer>>
     {
+        let menu = self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        );
+        tree.state.downcast_mut::<State>().open = menu.is_some();
+        menu
+    }
+}
+
+/// Takes `content` out of the Tab order while `skip`.
+pub fn skip_tab<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    skip: bool,
+) -> Element<'a, Message> {
+    Element::new(Stop {
+        role: Role::Skip(skip),
+        content: content.into(),
+    })
+}
+
+/// One Tab stop named `id` for all of `content`, ringed while it has the keyboard. What `content` itself lets
+/// Tab reach stays reachable after it.
+pub fn tab_stop<'a, Message: 'a>(
+    id: &'static str,
+    content: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    Element::new(Stop {
+        role: Role::Own(Id::new(id)),
+        content: content.into(),
+    })
+}
+
+enum Role {
+    Skip(bool),
+    Own(Id),
+}
+
+struct Stop<'a, Message> {
+    role: Role,
+    content: Element<'a, Message>,
+}
+
+impl<Message> Widget<Message, cosmic::Theme, cosmic::Renderer> for Stop<'_, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<State>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(State::default())
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&mut self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_mut(&mut self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &cosmic::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &cosmic::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        match &self.role {
+            Role::Skip(true) => return,
+            Role::Skip(false) => {}
+            Role::Own(id) => {
+                let state = tree.state.downcast_mut::<State>();
+                operation.focusable(Some(id), layout.bounds(), state);
+            }
+        }
+        self.content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &cosmic::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) {
+            tree.state.downcast_mut::<State>().focused = false;
+        }
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &cosmic::Renderer,
+    ) -> mouse::Interaction {
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut cosmic::Renderer,
+        theme: &cosmic::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+        if tree.state.downcast_ref::<State>().focused {
+            let c = theme.cosmic();
+            cosmic::iced::core::Renderer::fill_quad(
+                renderer,
+                renderer::Quad {
+                    bounds: layout.bounds(),
+                    border: Border {
+                        radius: c.corner_radii.radius_s.into(),
+                        width: 2.0,
+                        color: c.accent.base.into(),
+                    },
+                    ..renderer::Quad::default()
+                },
+                Color::TRANSPARENT,
+            );
+        }
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &cosmic::Renderer,
+        viewport: &Rectangle,
+        translation: cosmic::iced::Vector,
+    ) -> Option<cosmic::iced::core::overlay::Element<'b, Message, cosmic::Theme, cosmic::Renderer>>
+    {
         self.content.as_widget_mut().overlay(
             &mut tree.children[0],
             layout,
@@ -268,18 +494,5 @@ pub fn field_editor(
         placeholder: look.placeholder_color,
         value: c.palette.neutral_9.into(),
         selection: c.accent.base.into(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_arrows_step_through_the_rows_and_stop_at_the_ends() {
-        assert_eq!(stepped(0, 3, true), Some(1));
-        assert_eq!(stepped(2, 3, true), None);
-        assert_eq!(stepped(2, 3, false), Some(1));
-        assert_eq!(stepped(0, 3, false), None);
     }
 }

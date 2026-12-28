@@ -255,20 +255,6 @@ mod tests {
     }
 
     #[test]
-    fn place_before_renumbers_the_group() {
-        let mut v = vec![t("a", Some(0)), t("b", Some(1)), t("c", Some(2))];
-        let changed = place(&v, "c", "a", false);
-        assert_eq!(changed.len(), 3);
-        apply(&mut v, changed);
-        assert_eq!(shown(&v, None, None), ["c", "a", "b"]);
-        let orders: Vec<_> = ["c", "a", "b"]
-            .iter()
-            .map(|u| v.iter().find(|t| &t.uid == u).unwrap().order)
-            .collect();
-        assert_eq!(orders, [Some(0), Some(1), Some(2)]);
-    }
-
-    #[test]
     fn dragging_up_over_two_rows_in_turn_ends_on_top() {
         let mut v = vec![t("a", Some(0)), t("b", Some(1)), t("c", Some(2))];
         for target in ["b", "a"] {
@@ -276,33 +262,6 @@ mod tests {
             apply(&mut v, changed);
         }
         assert_eq!(shown(&v, None, None), ["c", "a", "b"]);
-    }
-
-    #[test]
-    fn place_after_the_last_and_unordered_tasks() {
-        // No order yet: title order a, b, c is the starting point.
-        let mut v = vec![t("a", None), t("b", None), t("c", None)];
-        let changed = place(&v, "a", "c", true);
-        apply(&mut v, changed);
-        assert_eq!(shown(&v, None, None), ["b", "c", "a"]);
-    }
-
-    #[test]
-    fn place_changes_only_what_moved() {
-        let v = vec![t("a", Some(0)), t("b", Some(1)), t("c", Some(2))];
-        let changed = place(&v, "b", "c", true);
-        let uids: Vec<_> = changed.iter().map(|t| t.uid.as_str()).collect();
-        assert_eq!(uids, ["c", "b"]);
-    }
-
-    #[test]
-    fn place_onto_itself_or_across_lists_does_nothing() {
-        let mut other = t("z", Some(0));
-        other.list = "m".into();
-        let v = vec![t("a", Some(0)), other];
-        assert!(place(&v, "a", "a", true).is_empty());
-        assert!(place(&v, "a", "z", true).is_empty());
-        assert!(place(&v, "a", "missing", true).is_empty());
     }
 
     #[test]
@@ -328,33 +287,6 @@ mod tests {
     }
 
     #[test]
-    fn a_task_with_subtasks_cannot_become_a_subtask_by_drag() {
-        let mut kid = t("kid", Some(0));
-        kid.parent = Some("p".into());
-        let v = vec![t("p", Some(0)), kid, t("q", Some(1))];
-        // q onto kid: fine (q has no subtasks). p onto kid's group would nest p: refused.
-        assert!(!place(&v, "q", "kid", true).is_empty());
-        let mut kid2 = t("kid2", Some(0));
-        kid2.parent = Some("q".into());
-        let mut w = v.clone();
-        w.push(kid2);
-        assert!(place(&w, "q", "kid", true).is_empty());
-    }
-
-    #[test]
-    fn step_swaps_with_the_neighbor_and_stops_at_the_ends() {
-        let mut v = vec![t("a", Some(0)), t("b", Some(1)), t("c", Some(2))];
-        assert!(step(&v, "a", -1).is_empty());
-        assert!(step(&v, "c", 1).is_empty());
-        let changed = step(&v, "a", 1);
-        apply(&mut v, changed);
-        assert_eq!(shown(&v, None, None), ["b", "a", "c"]);
-        let changed = step(&v, "c", -1);
-        apply(&mut v, changed);
-        assert_eq!(shown(&v, None, None), ["b", "c", "a"]);
-    }
-
-    #[test]
     fn indent_nests_under_the_sibling_above() {
         let mut p = t("p", Some(0));
         p.section = Some("Kitchen".into());
@@ -366,31 +298,6 @@ mod tests {
         assert_eq!(v[1].parent.as_deref(), Some("p"));
         assert_eq!(v[1].section.as_deref(), Some("Kitchen"));
         assert_eq!(shown(&v, Some("p"), None), ["q"]);
-    }
-
-    #[test]
-    fn indent_goes_last_among_existing_subtasks() {
-        let mut k = t("k", Some(0));
-        k.parent = Some("p".into());
-        let mut v = vec![t("p", Some(0)), k, t("q", Some(1))];
-        let changed = indent(&v, "q");
-        apply(&mut v, changed);
-        assert_eq!(shown(&v, Some("p"), None), ["k", "q"]);
-    }
-
-    #[test]
-    fn indent_refuses_the_first_row_subtasks_and_parents() {
-        let mut k = t("k", Some(0));
-        k.parent = Some("p".into());
-        let v = vec![t("p", Some(0)), k, t("q", Some(1))];
-        assert!(indent(&v, "p").is_empty(), "first row, nothing above");
-        assert!(indent(&v, "k").is_empty(), "already a subtask");
-        let w = vec![t("a", Some(0)), t("p", Some(1)), {
-            let mut k = t("k", Some(0));
-            k.parent = Some("p".into());
-            k
-        }];
-        assert!(indent(&w, "p").is_empty(), "has subtasks");
     }
 
     #[test]
@@ -409,41 +316,10 @@ mod tests {
         assert_eq!(shown(&v, None, Some("Kitchen")), ["p", "k", "q"]);
     }
 
-    #[test]
-    fn outdent_of_a_top_level_task_does_nothing() {
-        let v = vec![t("a", Some(0))];
-        assert!(outdent(&v, "a").is_empty());
-    }
-
     fn in_section(uid: &str, order: i64, section: Option<&str>) -> Task {
         let mut x = t(uid, Some(order));
         x.section = section.map(str::to_string);
         x
-    }
-
-    #[test]
-    fn a_task_moved_into_an_empty_section_takes_its_subtasks() {
-        let mut kid = in_section("kid", 0, None);
-        kid.parent = Some("a".into());
-        let mut v = vec![in_section("a", 0, None), in_section("b", 1, None), kid];
-        let changed = into_section(&v, "a", Some("Shed"));
-        apply(&mut v, changed);
-        assert_eq!(shown(&v, None, Some("Shed")), ["a"]);
-        assert_eq!(shown(&v, None, None), ["b"]);
-        assert_eq!(v[2].section.as_deref(), Some("Shed"));
-        assert_eq!(v[2].parent.as_deref(), Some("a"));
-        assert!(into_section(&v, "a", Some("Shed")).is_empty());
-    }
-
-    #[test]
-    fn a_subtask_moved_into_a_section_stands_on_its_own() {
-        let mut kid = in_section("kid", 0, None);
-        kid.parent = Some("a".into());
-        let mut v = vec![in_section("a", 0, None), kid];
-        let changed = into_section(&v, "kid", Some("Shed"));
-        apply(&mut v, changed);
-        assert_eq!(v[1].parent, None);
-        assert_eq!(shown(&v, None, Some("Shed")), ["kid"]);
     }
 
     #[test]

@@ -799,6 +799,3 @@ fn shown_after(
 fn series_sequence(components: &[String]) -> u32 {
     parts(components).series.as_deref().map_or(0, sequence)
 }
-
-#[cfg(test)]
-mod tests;

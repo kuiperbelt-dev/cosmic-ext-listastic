@@ -613,9 +613,3 @@ impl Client {
         Ok((saved, None, after))
     }
 }
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod random;

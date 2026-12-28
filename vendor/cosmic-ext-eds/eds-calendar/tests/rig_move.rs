@@ -45,19 +45,6 @@ fn personal(at: &Place) -> Source {
 }
 
 #[test]
-fn a_new_rule_goes_over_with_the_series_and_undo_brings_all_of_it_back() {
-    let at = local();
-    let to = personal(&at);
-    at.add("gym", "");
-    let saved = send(&at, &at.source, &to).unwrap().unwrap();
-    assert_eq!(in_calendar(&at, &at.source), [""; 0]);
-    assert_eq!(in_calendar(&at, &to), moved());
-    at.client.restore_event(&at.source, &saved).unwrap();
-    assert_eq!(in_calendar(&at, &at.source), plain(&gym("gym", "")));
-    assert_eq!(in_calendar(&at, &to), [""; 0]);
-}
-
-#[test]
 fn undo_of_a_move_leaves_an_event_that_changed_since() {
     let at = local();
     let to = personal(&at);
@@ -80,23 +67,6 @@ fn undo_of_a_move_leaves_an_event_that_changed_since() {
     assert_eq!(refused.unwrap_err().error.0, "changed");
     assert_eq!(in_calendar(&at, &to), there);
     assert_eq!(in_calendar(&at, &at.source), [""; 0]);
-}
-
-#[test]
-fn a_series_with_a_guest_on_one_changed_day_can_be_held_back() {
-    let at = local();
-    let to = personal(&at);
-    let mut days = gym("gym", "");
-    days[3] = days[3].replace("X-DAY", "ATTENDEE:mailto:lena@example.test\r\nX-DAY");
-    let saved = Saved {
-        components: days.clone(),
-        ..Default::default()
-    };
-    at.client.restore_event(&at.source, &saved).unwrap();
-    let failed = send(&at, &at.source, &to).unwrap_err();
-    assert_eq!((failed.error.0.as_str(), &failed.kept), ("guests", &None));
-    assert_eq!(in_calendar(&at, &at.source), plain(&days));
-    assert_eq!(in_calendar(&at, &to), [""; 0]);
 }
 
 /// Ends a move that failed: with what it kept, if the move could not be taken back at once.
@@ -145,20 +115,6 @@ fn a_move_to_a_server_that_refuses_leaves_the_event_where_it_was() {
 }
 
 #[test]
-fn a_move_from_a_server_that_refuses_leaves_no_copy() {
-    let at = remote();
-    let to = personal(&at);
-    at.add("gym", "");
-    std::fs::write(at.dir().join("allow"), "0").unwrap();
-    let failed = send(&at, &at.source, &to).unwrap_err();
-    std::fs::remove_file(at.dir().join("allow")).unwrap();
-    println!(
-        "ROW | move with a new rule | the old calendar refuses the removal | failed, put back | old |"
-    );
-    settle(&at, &at.source, &to, &failed);
-}
-
-#[test]
 fn a_move_survives_an_eds_that_dies_before_any_write() {
     let at = local();
     let to = personal(&at);
@@ -178,5 +134,8 @@ fn a_move_survives_an_eds_that_dies_before_any_write() {
         );
         settle(&at, &at.source, &to, &r.unwrap_err());
     }
-    send(&at, &at.source, &to).unwrap().unwrap();
+    let saved = send(&at, &at.source, &to).unwrap().unwrap();
+    at.client.restore_event(&at.source, &saved).unwrap();
+    assert_eq!(in_calendar(&at, &at.source), plain(&gym("gym", "")));
+    assert_eq!(in_calendar(&at, &to), [""; 0]);
 }

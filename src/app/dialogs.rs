@@ -20,6 +20,8 @@ pub enum DialogKind {
     Accounts,
     /// A color being mixed for a list.
     Color,
+    /// "Delete forever" asks before it does.
+    Purge,
 }
 
 impl DialogKind {
@@ -30,9 +32,11 @@ impl DialogKind {
             DialogKind::MigrateWorking => None,
             DialogKind::MigrateFailed => Some(Message::MigrateRetry),
             DialogKind::Accounts => Some(Message::Copy(
-                eds_calendar::ACCOUNTS_INSTALL_COMMAND.to_string(),
+                eds_calendar::accounts_install_command().to_string(),
             )),
             DialogKind::Color => Some(Message::ColorUse),
+            // Enter never presses a red button.
+            DialogKind::Purge => None,
         }
     }
 
@@ -44,6 +48,7 @@ impl DialogKind {
             DialogKind::MigrateFailed => Some(Message::MigrateClose),
             DialogKind::Accounts => Some(Message::AccountsDialogClose),
             DialogKind::Color => Some(Message::ColorCancel),
+            DialogKind::Purge => Some(Message::PurgeKeep),
         }
     }
 }
@@ -55,6 +60,7 @@ impl App {
             Some(MigrateState::Working(_)) => Some(DialogKind::MigrateWorking),
             Some(MigrateState::Failed(_)) => Some(DialogKind::MigrateFailed),
             None if self.accounts_missing => Some(DialogKind::Accounts),
+            None if self.purge_ask.is_some() => Some(DialogKind::Purge),
             None => self.mixing.as_ref().map(|_| DialogKind::Color),
         }
     }
@@ -85,6 +91,7 @@ impl App {
                     )
                     .into()
             }
+            DialogKind::Purge => crate::view::purge_dialog(self, primary)?,
             _ => crate::migrate_view::dialog(self.migrate.as_ref()?, primary),
         })
     }
@@ -158,6 +165,7 @@ impl App {
             let [r, g, b, _] = c.into_rgba8();
             e.color = Some(format!("#{r:02x}{g:02x}{b:02x}"));
         }
+        self.save_list_edit();
         Task::batch([task, self.dialog_closed()])
     }
 
@@ -193,30 +201,5 @@ impl App {
         }
         self.picker = Some(action.moved(cursor, self.now.date()));
         Task::none()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn enter_presses_the_main_button_and_escape_takes_the_quiet_one() {
-        use DialogKind::*;
-        let named = |m: Option<Message>| m.map(|m| format!("{m:?}"));
-        for (kind, enter, escape) in [
-            (MigrateOffer, Some("MigrateStart"), Some("MigrateLater")),
-            (MigrateWorking, None, None),
-            (MigrateFailed, Some("MigrateRetry"), Some("MigrateClose")),
-            (
-                Accounts,
-                Some("Copy(\"sudo apt install gnome-online-accounts-gtk\")"),
-                Some("AccountsDialogClose"),
-            ),
-            (Color, Some("ColorUse"), Some("ColorCancel")),
-        ] {
-            assert_eq!(named(kind.accept()).as_deref(), enter, "{kind:?}");
-            assert_eq!(named(kind.dismiss()).as_deref(), escape, "{kind:?}");
-        }
     }
 }

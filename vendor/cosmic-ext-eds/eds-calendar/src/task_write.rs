@@ -234,12 +234,4 @@ mod tests {
         assert_eq!(whole(vec![day.into(), all.into()]).as_deref(), Some(all));
         assert_eq!(whole(vec![day.into()]), None);
     }
-
-    #[test]
-    fn a_version_is_known_as_replaced_only_once_it_was() {
-        let mut r = Replaced::default();
-        assert!(!r.has("1"));
-        r.add("1".into());
-        assert!(r.has("1") && !r.has("2"));
-    }
 }

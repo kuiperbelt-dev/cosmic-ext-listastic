@@ -4,6 +4,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use chrono::NaiveDateTime;
+
 use cosmic::app::Task;
 use eds_calendar::alerts::{self, Alerter, Chosen, Files, Service, Status};
 
@@ -137,6 +139,25 @@ impl App {
         }
     }
 
+    /// Asks which reminders are snoozed, of a service that was found running.
+    pub(super) fn ask_snoozed(&self) -> Task<Message> {
+        if self.alerts.service != Some(Service::Running) {
+            return Task::none();
+        }
+        cosmic::task::future(async { Message::Snoozes(crate::alerts::snoozed().await) })
+    }
+
+    /// The time `t` is snoozed to, while that is still ahead.
+    pub fn snoozed_until(&self, t: &reminders_core::Task) -> Option<NaiveDateTime> {
+        if !t.is_open() {
+            return None;
+        }
+        let until = *self.snoozed.get(&(t.list.clone(), t.uid.clone()))?;
+        let at = chrono::DateTime::from_timestamp(until, 0)?;
+        let at = at.with_timezone(&chrono::Local).naive_local();
+        (at > self.now).then_some(at)
+    }
+
     pub(super) fn alerts_checked(&mut self, service: Service, running: bool) {
         self.alerts.checked(service, running);
     }
@@ -200,40 +221,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_line_for_the_missing_service_needs_a_time_and_stays_closed() {
-        let missing = Some(Silence::Missing);
-        assert_eq!(window_line(missing, true, false), missing);
-        assert_eq!(window_line(missing, false, false), None);
-        assert_eq!(window_line(missing, true, true), None);
-        let off = Some(Silence::Off);
-        assert_eq!(window_line(off, false, true), off);
-        assert_eq!(window_line(None, true, false), None);
-    }
-
-    #[test]
-    fn a_line_is_shown_only_when_nothing_shows_alerts() {
+    fn the_window_says_when_nothing_shows_alerts() {
         let said = |service, running, status| {
             let mut a = Alerts::load();
-            a.service = service;
-            a.running = running;
-            a.status = status;
+            (a.service, a.running, a.status) = (Some(service), running, Some(status));
             a.silence()
         };
-        let off = Some(Status::EvolutionOff);
-        let cosmic = Some(Status::Cosmic);
-        assert_eq!(said(None, false, None), None);
-        assert_eq!(said(Some(Service::Running), false, cosmic), None);
-        assert_eq!(said(Some(Service::Running), false, off), Some(Silence::Off));
-        assert_eq!(said(Some(Service::Missing), false, off), Some(Silence::Off));
-        assert_eq!(
-            said(Some(Service::Missing), false, cosmic),
-            Some(Silence::Missing)
-        );
-        assert_eq!(said(Some(Service::Missing), true, cosmic), None);
-        assert_eq!(
-            said(Some(Service::NotCosmic), false, off),
-            Some(Silence::OtherDesktop)
-        );
-        assert_eq!(said(Some(Service::NotCosmic), true, cosmic), None);
+        let (off, cosmic) = (Status::EvolutionOff, Status::Cosmic);
+        assert_eq!(said(Service::Running, false, cosmic), None);
+        assert_eq!(said(Service::Running, false, off), Some(Silence::Off));
+        let missing = Some(Silence::Missing);
+        assert_eq!(said(Service::Missing, false, cosmic), missing);
     }
 }

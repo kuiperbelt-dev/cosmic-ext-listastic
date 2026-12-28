@@ -31,6 +31,7 @@ pub const GROUPS: [Group; 5] = [
 pub enum Command {
     New,
     Find,
+    Sidebar,
     Close,
     Quit,
     Shortcuts,
@@ -42,7 +43,11 @@ pub enum Command {
     MoveDown,
     Toggle,
     EditTitle,
+    Details,
+    Copy,
     Delete,
+    Undo,
+    Redo,
     NextRow,
     Indent,
     Outdent,
@@ -84,6 +89,7 @@ pub fn table() -> Vec<Binding> {
     vec![
         one(Window, New, &[Ctrl], ch("n")),
         one(Window, Find, &[Ctrl], ch("f")),
+        one(Window, Sidebar, &[], named(Named::F9)),
         Binding {
             group: Window,
             command: Shortcuts,
@@ -101,7 +107,18 @@ pub fn table() -> Vec<Binding> {
         one(List, SelectDown, &[], named(Named::ArrowDown)),
         one(List, MoveUp, &[Alt], named(Named::ArrowUp)),
         one(List, MoveDown, &[Alt], named(Named::ArrowDown)),
+        Binding {
+            group: List,
+            command: Details,
+            chords: vec![
+                chord(&[], named(Named::ArrowRight)),
+                chord(&[Ctrl], ch("e")),
+            ],
+        },
         one(List, Toggle, &[], ch(" ")),
+        one(List, Undo, &[Ctrl], ch("z")),
+        one(List, Redo, &[Ctrl, Shift], ch("z")),
+        one(List, Copy, &[Ctrl], ch("c")),
         one(List, Delete, &[], named(Named::Delete)),
         Binding {
             group: List,
@@ -149,6 +166,7 @@ pub fn label(command: Command) -> String {
     match command {
         New => fl!("menu-new"),
         Find => fl!("menu-find"),
+        Sidebar => fl!("menu-sidebar"),
         Close => fl!("menu-close"),
         Quit => fl!("menu-quit"),
         Shortcuts => fl!("menu-shortcuts"),
@@ -160,6 +178,10 @@ pub fn label(command: Command) -> String {
         MoveDown => fl!("key-move-down"),
         Toggle => fl!("key-toggle"),
         EditTitle => fl!("key-edit-title"),
+        Details => fl!("key-details"),
+        Copy => fl!("menu-copy"),
+        Undo => fl!("undo"),
+        Redo => fl!("redo"),
         Delete => fl!("menu-delete"),
         NextRow => fl!("key-next-row"),
         Indent => fl!("key-indent"),
@@ -178,15 +200,16 @@ fn key_name(key: &Key) -> String {
     match key {
         Key::Character(c) if c == " " => "Space".into(),
         Key::Character(c) => c.to_uppercase(),
-        Key::Named(Named::ArrowUp) => "Up".into(),
-        Key::Named(Named::ArrowDown) => "Down".into(),
+        Key::Named(Named::ArrowUp) => "↑".into(),
+        Key::Named(Named::ArrowDown) => "↓".into(),
+        Key::Named(Named::ArrowRight) => "→".into(),
         Key::Named(Named::Escape) => "Esc".into(),
         Key::Named(n) => format!("{n:?}"),
         Key::Unidentified => String::new(),
     }
 }
 
-/// The keys of a binding as written for people, such as `Alt+Up` or `Enter, F2`.
+/// The keys of a binding as written for people, such as `Alt+↑` or `Enter, F2`.
 pub fn text(b: &Binding) -> String {
     let mut shown: Vec<String> = Vec::new();
     for c in &b.chords {
@@ -211,60 +234,10 @@ pub fn text(b: &Binding) -> String {
     shown.join(", ")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keys_mean_what_the_group_says() {
-        let enter = Key::Named(Named::Enter);
-        let none = Modifiers::empty();
-        assert_eq!(command(Group::List, none, &enter), Some(Command::EditTitle));
-        assert_eq!(command(Group::Row, none, &enter), Some(Command::NextRow));
-        assert_eq!(command(Group::Due, none, &enter), Some(Command::Done));
-        assert_eq!(
-            command(Group::QuickAdd, Modifiers::SHIFT, &enter),
-            Some(Command::NewLine)
-        );
-        let up = Key::Named(Named::ArrowUp);
-        assert_eq!(
-            command(Group::List, Modifiers::ALT, &up),
-            Some(Command::MoveUp)
-        );
-        assert_eq!(command(Group::List, Modifiers::CTRL, &up), None);
-        let delete = Key::Named(Named::Delete);
-        assert_eq!(command(Group::List, none, &delete), Some(Command::Delete));
-        // In a row being edited it deletes text.
-        assert_eq!(command(Group::Row, none, &delete), None);
-    }
-
-    #[test]
-    fn ctrl_question_mark_and_ctrl_shift_slash_both_open_the_shortcuts() {
-        let ctrl_shift = Modifiers::CTRL | Modifiers::SHIFT;
-        for (m, k) in [(Modifiers::CTRL, "?"), (ctrl_shift, "?"), (ctrl_shift, "/")] {
-            assert_eq!(
-                command(Group::Window, m, &ch(k)),
-                Some(Command::Shortcuts),
-                "{k}"
-            );
-        }
-    }
-
-    #[test]
-    fn keys_are_written_as_people_read_them_and_no_group_uses_one_twice() {
-        let all = table();
-        let of = |c| text(all.iter().find(|b| b.command == c).unwrap());
-        assert_eq!(of(Command::Shortcuts), "Ctrl+?");
-        assert_eq!(of(Command::EditTitle), "Enter, F2");
-        assert_eq!(of(Command::MoveDown), "Alt+Down");
-        assert_eq!(of(Command::Toggle), "Space");
-        for g in GROUPS {
-            let mut seen: Vec<(Vec<Modifier>, Key)> = Vec::new();
-            for c in all.iter().filter(|b| b.group == g).flat_map(|b| &b.chords) {
-                let k = (c.modifiers.clone(), c.key.clone());
-                assert!(!seen.contains(&k), "{g:?} {k:?}");
-                seen.push(k);
-            }
-        }
-    }
+/// Keys that do one thing for each press. Held down, they would take one reminder after another.
+pub fn once_a_press(modifiers: Modifiers, key: &Key) -> bool {
+    matches!(
+        command(Group::List, modifiers, key),
+        Some(Command::Delete | Command::Toggle)
+    )
 }

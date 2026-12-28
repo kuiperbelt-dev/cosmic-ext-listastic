@@ -328,7 +328,7 @@ fn a_saved_entry_gives_the_series_its_title_date_rule_and_notify_time() {
     let (mut ex, _) = bins();
     let mut e = entry(&ex);
     e.title = "Recycling".into();
-    e.set_due(Some(Due::DateTime(at(1, 12, 7, 0))), true);
+    e.set_due(Some(Due::DateTime(at(1, 12, 7, 0))));
     e.repeat = Some(Repeat::every(Freq::Daily, 3));
     e.choose_notify(Some(30));
     save(&mut ex, &e);

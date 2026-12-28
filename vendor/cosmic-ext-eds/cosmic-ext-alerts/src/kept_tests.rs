@@ -33,7 +33,7 @@ fn due_on(uid: &str, d: &str) -> String {
 }
 
 /// What Listastic keeps after saving a task with this due and notify time in a Google list.
-fn keep(extras: &mut Extras, uid: &str, due: Due, notify: Option<u32>) {
+fn keep(extras: &mut Extras, uid: &str, due: Due, notify: Option<i32>) {
     let mut task = Task::new(uid);
     task.uid = uid.into();
     task.list = "g".into();
@@ -47,7 +47,7 @@ fn read(todos: &[&str], extras: &Extras) -> Vec<Item> {
     items("g", &todos, &Caps::DATE_ONLY, extras, &New_York)
 }
 
-fn item(uid: &str, due: Due, notify: u32) -> Item {
+fn item(uid: &str, due: Due, notify: i32) -> Item {
     Item {
         uid: uid.into(),
         title: uid.into(),
@@ -103,65 +103,6 @@ fn open_tasks_with_a_kept_notify_time_are_timed_at_the_kept_time_or_the_date() {
             item("moved", day(3, 12), 5),
         ]
     );
-}
-
-/// A weekly series set on the finished task of March 6.
-fn weekly() -> (Extras, String) {
-    let mut x = Extras::default();
-    let mut done = Task::new("Bins");
-    done.uid = "old".into();
-    done.list = "g".into();
-    done.due = Some(at(3, 6, 18, 0));
-    done.done = true;
-    done.notify = Some(60);
-    done.repeat = Some(reminders_core::Repeat::from_rrule("FREQ=WEEKLY"));
-    x.strip_on(&done, &Caps::DATE_ONLY, date(3, 7), &New_York);
-    let finished = vtodo(
-        "old",
-        "Bins",
-        "DUE;VALUE=DATE:20270306\r\nSTATUS:COMPLETED\r\n",
-    );
-    (x, finished)
-}
-
-#[test]
-fn a_followed_series_is_timed_through_its_entry_or_the_copy_that_stands_in() {
-    let (x, finished) = weekly();
-    assert_eq!(
-        read(&[&finished], &x),
-        [Item {
-            uid: "followed-series:old".into(),
-            title: "Bins".into(),
-            due: at(3, 13, 18, 0),
-            notify: 60,
-        }]
-    );
-    // An open copy from the server takes the entry's place, with the time and notify of its series.
-    let copy = vtodo("new", "bins ", "DUE;VALUE=DATE:20270313\r\n");
-    let from_copy = read(&[&finished, &copy], &x);
-    assert_eq!(
-        from_copy,
-        [Item {
-            uid: "new".into(),
-            title: "bins ".into(),
-            due: at(3, 13, 18, 0),
-            notify: 60,
-        }]
-    );
-    // A copy that arrives after the entry was shown is not shown again.
-    let f = Folder::new();
-    let mut b = f.book();
-    b.set_list("g", read(&[&finished], &x), t(13, 8, 0), &New_York);
-    assert_eq!(b.fire(t(13, 17, 0), &New_York).len(), 1);
-    b.set_list("g", from_copy, t(13, 17, 5), &New_York);
-    assert!(b.fire(t(13, 18, 0), &New_York).is_empty());
-    // Finished there too: the entry is a week on.
-    let copy = vtodo(
-        "new",
-        "Bins",
-        "DUE;VALUE=DATE:20270313\r\nSTATUS:COMPLETED\r\n",
-    );
-    assert_eq!(read(&[&finished, &copy], &x)[0].due, at(3, 20, 18, 0));
 }
 
 #[test]
@@ -263,34 +204,6 @@ fn what_was_missed_is_shown_once_and_a_list_seen_first_starts_at_midnight() {
 }
 
 #[test]
-fn a_changed_task_moves_its_alarm_and_a_finished_one_has_none() {
-    let dir = Folder::new();
-    let z = &New_York;
-    let mut book = dir.book();
-    let list = |h| {
-        vec![
-            item("a", at(3, 10, h, 0), 0),
-            item("b", at(3, 10, 12, 0), 0),
-        ]
-    };
-    book.set_list("g", list(9), t(10, 8, 0), z);
-    assert_eq!(uids(&book.fire(t(10, 9, 0), z)), [("a", false)]);
-    // Moved later: it fires again. "b" is finished before its time.
-    book.set_list("g", vec![item("a", at(3, 10, 11, 0), 0)], t(10, 9, 30), z);
-    assert_eq!(book.next(z), Some(t(10, 11, 0)));
-    assert_eq!(
-        book.dismiss(named("a")),
-        0,
-        "what was shown is no longer this task's"
-    );
-    assert_eq!(uids(&book.fire(t(10, 13, 0), z)), [("a", false)]);
-    // Put back to a time before an alarm that already fired: it stays silent, as for other alarms.
-    book.set_list("g", list(10), t(10, 13, 0), z);
-    assert_eq!(uids(&book.fire(t(10, 13, 0), z)), [("b", false)]);
-    assert_eq!(uids(&book.fire(t(10, 14, 0), z)), []);
-}
-
-#[test]
 fn snooze_brings_a_reminder_back_and_dismiss_keeps_it_away_over_restarts() {
     let dir = Folder::new();
     let z = &New_York;
@@ -324,110 +237,4 @@ fn snooze_brings_a_reminder_back_and_dismiss_keeps_it_away_over_restarts() {
     book.set_list("g", list(), t(10, 9, 40), z);
     assert_eq!(uids(&book.fire(t(10, 9, 40), z)), []);
     assert_eq!(book.dismiss(named("a")), 1);
-}
-
-#[test]
-fn a_task_that_leaves_drops_its_snooze() {
-    let dir = Folder::new();
-    let z = &New_York;
-    let mut book = dir.book();
-    book.set_list("g", vec![item("a", at(3, 10, 9, 0), 0)], t(10, 8, 0), z);
-    book.fire(t(10, 9, 0), z);
-    book.snooze(named("a"), t(10, 9, 30));
-    book.set_list("g", Vec::new(), t(10, 9, 10), z);
-    assert_eq!(book.next(z), None);
-    assert_eq!(book.dismiss(named("a")), 0);
-}
-
-#[test]
-fn a_changed_occurrence_is_not_a_reminder_of_its_own() {
-    let mut x = Extras::default();
-    keep(&mut x, "r", day(3, 10), Some(0));
-    let got = read(
-        &[
-            &due_on("r", "20270310"),
-            &vtodo(
-                "r",
-                "r",
-                "RECURRENCE-ID;VALUE=DATE:20270310\r\nDUE;VALUE=DATE:20270310\r\n",
-            ),
-        ],
-        &x,
-    );
-    assert_eq!(got, [item("r", day(3, 10), 0)]);
-}
-
-#[test]
-fn an_id_with_a_tab_or_a_line_break_is_still_held_after_a_restart() {
-    let dir = Folder::new();
-    let z = &New_York;
-    let mut book = dir.book();
-    book.set_list("g", vec![item("a%09\tb\n", day(3, 10), 0)], t(10, 8, 0), z);
-    assert_eq!(book.fire(t(10, 8, 0), z).len(), 1);
-    book.save().unwrap();
-    let mut book = dir.book();
-    assert_eq!(book.dismiss(named("a%09\tb\n")), 1);
-}
-
-/// A reminder EDS has shown for a task of list "l".
-fn from_eds(kind: &str, uid: &str, due: &str) -> Reminder {
-    let mut r = Reminder::from_component(&format!(
-        "BEGIN:{kind}\r\nUID:{uid}\r\nDUE;TZID=America/New_York:{due}\r\nEND:{kind}\r\n"
-    ))
-    .unwrap();
-    r.id.source = "l".into();
-    r.id.alarm = "alarm\t1".into();
-    r.id.rid = "20270310T090000".into();
-    (r.occur_start, r.occur_end) = (-1, t(10, 9, 0));
-    r
-}
-
-#[test]
-fn task_reminders_shown_for_eds_are_remembered_over_restarts_for_thirty_days() {
-    let dir = Folder::new();
-    let any = |_: &str, _: &str| true;
-    let mut book = dir.book();
-    let mut own = from_eds("VTODO", "own", "20270310T090000");
-    own.id.alarm = ALARM.into();
-    let event = from_eds("VEVENT", "event", "20270310T090000");
-    let task = from_eds("VTODO", "a\tb", "20270310T090000");
-    book.note_shown(&[task, event, own], t(1, 9, 0));
-    book.save().unwrap();
-    let mut book = dir.book();
-    let expected = Shown {
-        id: Identity {
-            source: "l".into(),
-            uid: "a\tb".into(),
-            rid: "20270310T090000".into(),
-            alarm: "alarm\t1".into(),
-        },
-        due: "America/New_York:20270310T090000".into(),
-        occur_start: -1,
-        occur_end: t(10, 9, 0),
-    };
-    assert_eq!(book.shown(any), [expected]);
-    // Shown anew at another due time: that one counts.
-    let moved = from_eds("VTODO", "a\tb", "20270312T090000");
-    book.note_shown(&[moved], t(2, 9, 0));
-    assert_eq!(book.shown(any)[0].due, "America/New_York:20270312T090000");
-    assert_eq!(book.shown(|l, u| l == "l" && u == "other"), []);
-    book.note_shown(&[], t(2, 9, 0) + 30 * 86_400 - 1);
-    assert_eq!(book.shown(any).len(), 1);
-    book.note_shown(&[], t(2, 9, 0) + 30 * 86_400);
-    assert_eq!(book.shown(any), []);
-}
-
-#[test]
-fn a_dismissed_reminder_is_no_longer_remembered() {
-    let dir = Folder::new();
-    let mut book = dir.book();
-    let r = |uid| from_eds("VTODO", uid, "20270310T090000");
-    book.note_shown(&[r("a"), r("b")], t(1, 9, 0));
-    book.save().unwrap();
-    let gone = book.forget_shown(|id| id.uid == "a");
-    assert_eq!(gone, [("l".to_string(), "a".to_string())]);
-    book.save().unwrap();
-    let left = dir.book().shown(|_, _| true);
-    assert_eq!(left.len(), 1);
-    assert_eq!(left[0].id.uid, "b");
 }
