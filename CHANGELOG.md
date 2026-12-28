@@ -1,5 +1,9 @@
 # Listastic changelog
 
+## 0.1.3 (2026-12-28)
+
+- **+ New** is at the top of the list now.
+
 ## 0.1.2 (2026-12-28)
 
 - A new application ID, `dev.kuiperbelt.Listastic`, and a new icon. Your lists, settings and pin stay.

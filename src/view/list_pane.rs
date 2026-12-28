@@ -62,6 +62,26 @@ fn heading_color(app: &App) -> Color {
     }
 }
 
+/// Whether a new reminder belongs in the view on show: not in Flagged or Completed, a read-only list, or
+/// while there is no list at all.
+fn takes_new(app: &App) -> bool {
+    !app.lists.is_empty()
+        && match &app.nav {
+            _ if !app.search.is_empty() => true,
+            Nav::Deleted => false,
+            Nav::Smart(s) => !matches!(s, SmartList::Flagged | SmartList::Completed),
+            Nav::List(id) => app.list_of(id).is_none_or(|l| l.caps.writable),
+        }
+}
+
+/// Whether the middle of an empty view already offers a new reminder.
+fn middle_offers_new(app: &App) -> bool {
+    takes_new(app)
+        && app.search.is_empty()
+        && !app.view_loading()
+        && !matches!(&app.nav, Nav::List(id) if app.unread.contains(id))
+}
+
 /// What an empty view says, and what can be done next.
 fn empty_state(app: &App) -> Element<'_, Message> {
     if app.view_loading() {
@@ -99,14 +119,14 @@ fn empty_state(app: &App) -> Element<'_, Message> {
                 SmartList::All => fl!("empty-all"),
             };
             let page = empty::page(smart_icon(*s), title);
-            match s {
-                SmartList::Flagged | SmartList::Completed => page,
-                _ => page.buttons([add()]),
+            match takes_new(app) {
+                true => page.buttons([add()]),
+                false => page,
             }
         }
-        Nav::List(id) => {
+        Nav::List(_) => {
             let page = empty::page("view-list-symbolic", fl!("empty-list"));
-            if app.list_of(id).is_some_and(|l| !l.caps.writable) {
+            if !takes_new(app) {
                 page.line(fl!("list-read-only"))
             } else {
                 page.buttons([add()])
@@ -182,7 +202,16 @@ pub(super) fn main_pane(app: &App, compact: bool, beside: bool) -> Element<'_, M
         ),
         _ => None,
     };
-    let head = row::with_capacity(3)
+    // Named sections with nothing in them still count as an empty view unless the list declares them.
+    let empty = secs
+        .iter()
+        .all(|s| s.rows.is_empty() && s.key == SectionKey::Plain);
+    let new = (takes_new(app) && !(empty && middle_offers_new(app))).then(|| {
+        button::standard(fl!("new-reminder"))
+            .leading_icon(icon::from_name("list-add-symbolic").size(16))
+            .on_press(Message::QuickOpen)
+    });
+    let head = row::with_capacity(4)
         .spacing(sp.space_xs)
         .align_y(Alignment::Center)
         .push(
@@ -191,6 +220,7 @@ pub(super) fn main_pane(app: &App, compact: bool, beside: bool) -> Element<'_, M
                 .width(Length::Fill),
         )
         .push_maybe(edit_list)
+        .push_maybe(new)
         .push(text::title1(count.to_string()).class(tinted(color)));
 
     let lists_button = compact.then(|| {
@@ -227,10 +257,6 @@ pub(super) fn main_pane(app: &App, compact: bool, beside: bool) -> Element<'_, M
             .into()
     });
     // Fixed places: the fields and the scrolled list stay put while the parts around them come and go.
-    // Named sections with nothing in them still count as an empty view unless the list declares them.
-    let empty = secs
-        .iter()
-        .all(|s| s.rows.is_empty() && s.key == SectionKey::Plain);
     let list = if empty {
         container(empty_state(app)).height(Length::Fill).into()
     } else {

@@ -176,12 +176,6 @@ pub fn header_end(app: &App) -> Vec<Element<'_, Message>> {
             Message::Menu(MenuAction::Find),
         ));
     }
-    v.push(
-        button::standard(fl!("new-reminder"))
-            .leading_icon(icon::from_name("list-add-symbolic").size(16))
-            .on_press(Message::QuickOpen)
-            .into(),
-    );
     v
 }
 

@@ -66,6 +66,13 @@
   </provides>
 
   <releases>
+    <release version="0.1.3" date="2026-12-28">
+      <description>
+        <ul>
+          <li>+ New is at the top of the list now</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.2" date="2026-12-28">
       <description>
         <p>A new application ID and icon. Your lists and settings come along.</p>
