@@ -29,7 +29,15 @@ If you'd rather not add it, download both `.deb` files from the [releases page](
 sudo apt install ./cosmic-ext-listastic_*_amd64.deb ./cosmic-ext-alerts_*_amd64.deb
 ```
 
-It's for Pop!_OS, Ubuntu 24.04 or newer, and Debian 13, on 64-bit Intel and AMD processors. Listastic is made for COSMIC. `cosmic-ext-alerts` is what shows the notifications.
+On Fedora:
+
+```sh
+sudo curl -Lo /etc/yum.repos.d/kuiperbelt.repo \
+  https://dnf.kuiperbelt.dev/kuiperbelt.repo
+sudo dnf install cosmic-ext-listastic cosmic-ext-alerts
+```
+
+It's for Pop!_OS, Ubuntu 24.04 or newer, Debian 13, and Fedora 44 and 45, on 64-bit Intel and AMD processors. Listastic is made for COSMIC. `cosmic-ext-alerts` is what shows the notifications.
 
 For Microsoft 365 lists on Ubuntu 24.04, also install `evolution-ews`.
 
