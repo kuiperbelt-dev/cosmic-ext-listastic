@@ -32,7 +32,7 @@ if cosmic-ext-listastic --today 2> /tmp/today.log; then echo "--today without Ev
 grep "Evolution Data Server is not available" /tmp/today.log
 cosmic-ext-listastic --add "water the plants tomorrow" --files | grep "^water the plants"
 rc=0; timeout 20 cosmic-ext-listastic > /tmp/window.log 2>&1 || rc=$?
-grep -m 1 -E "WAYLAND_DISPLAY|DISPLAY" /tmp/window.log
+grep -m 1 " error: " /tmp/window.log
 test $rc != 0 && test $rc != 124 || { echo "window without a desktop: exit $rc"; exit 1; }
 
 # The programs are clients of Evolution Data Server over D-Bus, so the package they depend on
