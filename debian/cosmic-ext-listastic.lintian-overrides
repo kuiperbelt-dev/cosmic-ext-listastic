@@ -1,0 +1,2 @@
+# Implements is a standard key of the Desktop Entry Specification; older Lintian does not know it.
+desktop-entry-contains-unknown-key Implements *
