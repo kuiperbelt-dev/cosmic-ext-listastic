@@ -1,7 +1,5 @@
-//! Lines for the log and answers on stdout that never end the program. `eprintln!` and `println!` panic when the
-//! line cannot be written: a closed pipe, a full disk. The same file in every app.
-//!
-//! `say!` is for the log (stderr), `answer!` for what the program was asked to print (stdout).
+//! Answers on stdout that never end the program. `println!` panics when the line cannot be written: a closed pipe,
+//! a full disk. Log lines go through `cosmic-ext-log`.
 
 #![allow(dead_code, unused_macros)]
 
@@ -13,12 +11,6 @@ pub(crate) fn line(to: &mut dyn Write, text: Arguments) {
     let mut whole = text.to_string();
     whole.push('\n');
     let _ = to.write_all(whole.as_bytes()).and_then(|()| to.flush());
-}
-
-macro_rules! say {
-    ($($text:tt)*) => {
-        $crate::say::line(&mut std::io::stderr().lock(), format_args!($($text)*))
-    };
 }
 
 macro_rules! answer {

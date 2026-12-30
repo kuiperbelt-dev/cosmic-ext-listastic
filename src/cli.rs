@@ -75,7 +75,7 @@ fn settings() -> Settings {
 }
 
 fn fail(msg: &str) -> i32 {
-    say!("{} {msg}", crate::clock());
+    say!("{msg}");
     1
 }
 

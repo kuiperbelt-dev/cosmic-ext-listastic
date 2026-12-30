@@ -2,4 +2,5 @@
 resolver = "3"
 members = ["eds-calendar", "cosmic-ext-alerts"]
 # Built by each app that uses them, with that app's libcosmic. Vendored copies are tested where they come from.
-exclude = ["account-bar", "anchored", "mini-month", "vendor"]
+# The crates for address books are no members either: apps that copy only the members build from this file too.
+exclude = [".worktrees", "account-bar", "anchored", "contacts-core", "eds-contacts", "mini-month", "vendor"]

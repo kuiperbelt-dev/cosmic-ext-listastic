@@ -16,10 +16,11 @@ pub(super) fn open(flags: &Flags) -> Trash {
         (!flags.demo || named).then(|| crate::data_dir().with_file_name("recently-deleted.json"));
     let (trash, read) = Trash::open(path, Utc::now());
     if let Err(e) = read {
-        log(&format!(
-            "the list of deleted reminders could not be opened: {:?}",
+        cosmic_ext_log::warning!(
+            "trash-unreadable",
+            "The list of deleted reminders could not be opened: {:?}",
             e.kind()
-        ));
+        );
     }
     trash
 }
@@ -39,7 +40,7 @@ impl App {
                 Some(ids)
             }
             Err(e) => {
-                log(&format!("nothing was deleted: {:?}", e.kind()));
+                cosmic_ext_log::error!("delete-failed", "Nothing was deleted: {:?}", e.kind());
                 self.deferred_toast(fl!("delete-not-kept"));
                 None
             }

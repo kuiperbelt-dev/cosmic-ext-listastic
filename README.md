@@ -10,6 +10,8 @@ The to-do list you miss from your Mac or Windows PC. Type “call the dentist fr
 
 You don't need an account. Lists can stay on this computer.
 
+Copy a reminder and paste it into a [Jotmark](https://github.com/kuiperbelt-dev/cosmic-ext-jotmark) note: it stays live, so you can check it off there or here.
+
 ## Install
 
 Add my package source once, and you get updates with the rest of your system:

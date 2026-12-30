@@ -12,18 +12,28 @@ use crate::fl;
 use crate::view::short;
 
 /// The room a toast takes, and the toaster's distance from the bottom.
-const TOAST_STEP: f32 = 52.0;
 const BOTTOM: f32 = 15.0;
 const WIDEST: f32 = 560.0;
+
+/// How far libcosmic's toasts stand apart: a button with the toast's padding around it, and the gap.
+fn toast_step() -> f32 {
+    let sp = theme::spacing();
+    f32::from(sp.space_l + 2 * sp.space_xxs + sp.space_xxxs)
+}
+
+/// The room one toast takes at the bottom of the window, with its margin.
+pub(super) fn toast_room() -> f32 {
+    toast_step() + f32::from(theme::spacing().space_xxxs)
+}
 
 /// What the notice needs below the list beyond the room of one toast.
 pub(super) fn extra_room(app: &App) -> f32 {
     match &app.repeat_ask {
         // The buttons go under the words.
         Some(a) if app.core().is_condensed() && a.rule.is_some() => {
-            TOAST_STEP + TOAST_STEP * app.plain_toasts() as f32
+            toast_step() * (1 + app.plain_toasts()) as f32
         }
-        Some(_) => TOAST_STEP * app.plain_toasts() as f32 + 8.0,
+        Some(_) => toast_step() * app.plain_toasts() as f32 + f32::from(theme::spacing().space_xxs),
         None => 0.0,
     }
 }
@@ -60,7 +70,7 @@ fn card<'a>(app: &'a App, ask: &'a RepeatAsk) -> Element<'a, Message> {
         .spacing(sp.space_xxs)
         .align_y(Alignment::Center)
         .push(answer)
-        .push(button::text(fl!("undo")).on_press(Message::RepeatUndo(n)))
+        .push(button::standard(fl!("undo")).on_press(Message::RepeatUndo(n)))
         .push(
             button::icon(icon::from_name("window-close-symbolic"))
                 .on_press(Message::RepeatClose(n)),
@@ -99,7 +109,7 @@ pub fn with_repeat_notice<'a>(app: &'a App, content: Element<'a, Message>) -> El
             .padding([
                 0.0,
                 f32::from(theme::spacing().space_xs),
-                BOTTOM + TOAST_STEP * app.plain_toasts() as f32,
+                BOTTOM + toast_step() * app.plain_toasts() as f32,
                 f32::from(theme::spacing().space_xs),
             ])
             .into(),

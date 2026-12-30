@@ -1,5 +1,6 @@
 //! The window's state and how it answers messages.
 
+use cosmic_ext_log::{debug, error};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -47,6 +48,7 @@ mod migrate;
 mod quick_add;
 pub mod repeat_ask;
 mod scene;
+mod scrap;
 mod store_open;
 mod stored;
 #[cfg(test)]
@@ -58,7 +60,7 @@ mod writes;
 pub use dialogs::DialogKind;
 pub use due_field::{DueField, Typing};
 
-pub use editing::SectionEdit;
+pub use editing::{SectionEdit, has_words, words};
 pub use history::Kind;
 pub use lists::{DeletedList, ListEdit};
 pub use message::*;
@@ -170,6 +172,10 @@ pub struct App {
     /// The title before it was edited in its row.
     edit_title: String,
     history: history::History,
+    /// What other apps were last told of each reminder they asked about, and since when it has been so.
+    scrap_told: HashMap<String, scrap_core::Card>,
+    /// The reminders another app added that the store has yet to answer for, by job.
+    scrap_adding: Vec<scrap::Adding>,
     /// The reminder a click last checked off or deleted, and when.
     clicked_away: Option<(String, std::time::Instant)>,
     leaving: leaving::Leaving,
@@ -276,8 +282,16 @@ pub fn settings_path() -> std::path::PathBuf {
     crate::data_dir().with_file_name("settings.txt")
 }
 
-pub fn log(msg: &str) {
-    say!("{} {msg}", crate::clock());
+/// Passes a line of `eds-calendar` to the system log.
+pub(crate) fn library_line(level: eds_calendar::Level, kind: &'static str, text: &str) {
+    use cosmic_ext_log::Level;
+    let level = match level {
+        eds_calendar::Level::Error => Level::Error,
+        eds_calendar::Level::Warning => Level::Warning,
+        eds_calendar::Level::Info => Level::Info,
+        eds_calendar::Level::Debug => Level::Debug,
+    };
+    cosmic_ext_log::line(level, kind, format_args!("{text}"));
 }
 
 fn about() -> cosmic::widget::about::About {
@@ -563,10 +577,11 @@ impl App {
     }
 
     fn log_since_start(&self, what: &str) {
-        log(&format!(
+        debug!(
+            "timing",
             "{what} after {} ms",
             self.started.elapsed().as_millis()
-        ));
+        );
     }
 
     /// Logs when the first list and then all of them have answered.
@@ -596,10 +611,10 @@ impl App {
         self._account_watch = Some(accounts::watch());
         self.migrate = migrate::pending_offer(&crate::data_dir()).map(MigrateState::Offer);
         if let Some(MigrateState::Offer(m)) = &self.migrate {
-            log(&format!(
-                "offering to move {} old lists with {} reminders into EDS",
-                m.lists, m.tasks
-            ));
+            debug!(
+                "move-offered",
+                "offering to move {} old lists with {} reminders into EDS", m.lists, m.tasks
+            );
         }
         let dialog = match self.migrate {
             Some(_) => self.dialog_opened(),
@@ -814,10 +829,11 @@ impl App {
             }
             MenuAction::Accounts => {
                 if let Err(e) = eds_calendar::open_online_accounts() {
-                    log(&format!(
-                        "online accounts could not be started: {:?}",
+                    error!(
+                        "open-failed",
+                        "Online Accounts could not be started: {:?}",
                         e.kind()
-                    ));
+                    );
                     self.accounts_missing = true;
                     return self.dialog_opened();
                 }
@@ -839,7 +855,7 @@ impl App {
                 self.redo();
                 Task::none()
             }
-            MenuAction::CopyReminder => self.copy_selected(),
+            MenuAction::CopyReminder => self.scrap_message(crate::scrap::Msg::CopySelected),
             MenuAction::DeleteReminder => {
                 self.delete_selected();
                 Task::none()
@@ -965,6 +981,8 @@ impl Application for App {
             edit_id: widget::Id::new("row-title"),
             edit_title: String::new(),
             history: Default::default(),
+            scrap_told: HashMap::new(),
+            scrap_adding: Vec::new(),
             clicked_away: None,
             leaving: Default::default(),
             drag: None,
@@ -1028,11 +1046,12 @@ impl Application for App {
             app.quick = Some(Content::with_text(&text));
             focus = widget::text_input::focus(app.quick_id.clone());
         }
-        log(&format!(
+        debug!(
+            "ready",
             "started with {} lists and {} reminders",
             app.lists.len(),
             app.tasks.len()
-        ));
+        );
         if copy_shown {
             app.log_since_start("copy shown");
         }
@@ -1108,6 +1127,7 @@ impl Application for App {
                 Subscription::batch([store_open::changes(), accounts::reports()])
             },
             worker::answers(),
+            crate::scrap::subscription(),
         ])
     }
 
@@ -1117,12 +1137,18 @@ impl Application for App {
 
     fn view(&self) -> Element<'_, Message> {
         let content = view::with_repeat_notice(self, view::content(self));
-        self.with_drawer(widget::toaster(&self.toasts, content))
+        let window = self.with_drawer(widget::toaster(&self.toasts, content));
+        view::drag_out::drag_out(window, self.drag_load())
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        // A question from another app changes nothing that its watchers have not been told.
+        let asked = matches!(message, Message::Scrap(_));
         let task = self.update_inner(message);
         self.check_ask();
+        if !asked {
+            crate::scrap::poke();
+        }
         let sign = self.watch_loading();
         Task::batch([task, sign].into_iter().chain(self.deferred.drain(..)))
     }

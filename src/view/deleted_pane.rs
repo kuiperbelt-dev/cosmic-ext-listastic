@@ -103,7 +103,9 @@ pub(super) fn pane(app: &App, compact: bool) -> Element<'_, Message> {
     }
     // A toast lies over the bottom of the window.
     if app.toast_shown() {
-        page = page.push(widget::space::vertical().height(Length::Fixed(56.0)));
+        page = page.push(
+            widget::space::vertical().height(Length::Fixed(super::repeat_notice::toast_room())),
+        );
     }
     container(page)
         .padding([sp.space_xs, sp.space_xs, 0, sp.space_xs])

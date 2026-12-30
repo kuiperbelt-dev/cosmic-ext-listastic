@@ -251,17 +251,6 @@ fn a_time_kept_here_is_not_put_on_a_date_that_moved() {
 }
 
 #[test]
-fn a_repeat_made_here_for_a_google_task_moves_once() {
-    let caps = Caps::DATE_ONLY;
-    let kept = Extras::from_text("task=t\nrepeat=FREQ=WEEKLY\nmade=1\n");
-    let c = edit_in(PLAIN, &kept, caps, check_off);
-    let m = c.onto(PLAIN, &New_York).unwrap();
-    assert_eq!(lines(&m, &["DUE", "RRULE"]), ["DUE;VALUE=DATE:20270317"]);
-    let moved = PLAIN.replace("20270310", "20270317");
-    assert_eq!(c.onto(&moved, &New_York).unwrap().ics, None);
-}
-
-#[test]
 fn a_time_from_a_followed_series_is_not_the_tasks_own() {
     let caps = Caps::DATE_ONLY;
     let kept = Extras::from_text(

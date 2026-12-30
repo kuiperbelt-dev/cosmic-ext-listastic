@@ -87,6 +87,7 @@ pub fn heading<'a>(name: String, trouble: Option<&State>, link: bool) -> Element
             State::Error(message) => match eds_calendar::trouble(message) {
                 Trouble::Full => fl!("account-error-full"),
                 Trouble::Denied => fl!("account-error-denied"),
+                Trouble::Gone => fl!("account-error-gone"),
                 Trouble::Other => fl!("account-error"),
             },
             State::Fine => String::new(),
@@ -99,7 +100,8 @@ pub fn heading<'a>(name: String, trouble: Option<&State>, link: bool) -> Element
     }
     let mut col = column::with_capacity(2).spacing(sp.space_xxxs).push(title);
     if link {
-        col = col.push(button::link(fl!("sign-in")).on_press(Message::Menu(MenuAction::Accounts)));
+        col = col
+            .push(button::standard(fl!("sign-in")).on_press(Message::Menu(MenuAction::Accounts)));
     }
     col.into()
 }

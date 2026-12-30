@@ -5,8 +5,8 @@ use std::path::Path;
 
 use cosmic_ext_new_id::{LoginItem, carry_login_item};
 
-use crate::log;
 use crate::settings::{APP_ID, OLD_APP_ID};
+use cosmic_ext_log::{debug, error, warning};
 
 pub const ARG: &str = "at-login";
 const UNIT: &str = "cosmic-ext-alerts.service";
@@ -16,10 +16,11 @@ pub fn carry(config_home: &Path) -> bool {
     match carry_login_item(config_home, OLD_APP_ID, APP_ID) {
         Ok(item) => item != LoginItem::Off,
         Err(e) => {
-            log(&format!(
-                "the login item of the earlier version was not taken over: {:?}",
+            warning!(
+                "login-item-not-carried",
+                "The login item of the earlier version was not taken over: {:?}",
                 e.kind()
-            ));
+            );
             true
         }
     }
@@ -28,7 +29,7 @@ pub fn carry(config_home: &Path) -> bool {
 /// Starts the unit, unless the user has turned the login item off.
 pub fn at_login(config_home: &Path) {
     if !carry(config_home) {
-        log("the login item is turned off");
+        debug!("login-off", "the login item is turned off");
         return;
     }
     match std::process::Command::new("systemctl")
@@ -36,8 +37,8 @@ pub fn at_login(config_home: &Path) {
         .status()
     {
         Ok(status) if status.success() => {}
-        Ok(status) => log(&format!("the service was not started: {status}")),
-        Err(e) => log(&format!("systemctl did not run: {:?}", e.kind())),
+        Ok(status) => error!("start-failed", "The service was not started: {status}"),
+        Err(e) => error!("start-failed", "systemctl did not run: {:?}", e.kind()),
     }
 }
 

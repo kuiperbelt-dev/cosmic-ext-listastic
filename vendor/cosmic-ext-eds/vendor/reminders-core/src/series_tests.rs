@@ -135,17 +135,6 @@ fn a_repeat_set_on_a_finished_task_is_due_on_the_date_after_it() {
 }
 
 #[test]
-fn a_repeat_set_on_a_task_with_no_date_starts_today() {
-    let mut ex = Extras::default();
-    let t = task("seed", "Bins", None);
-    set(&mut ex, &t, Some(weekly()));
-    assert_eq!(only(&ex).next, Due::Date(date(1, 6)));
-    let v = shown(&ex, &[t]);
-    assert_eq!(v[0].repeat, Some(weekly()), "the task it was set on");
-    assert_eq!(entries(&v)[0].due, on(1, 6));
-}
-
-#[test]
 fn a_task_made_here_keeps_its_own_repeat() {
     let mut ex = Extras::default();
     let mut t = task("mine", "Bins", on(1, 4));
@@ -166,33 +155,6 @@ fn a_task_made_here_keeps_its_own_repeat() {
     let mut back = plain.clone();
     ex.apply(&mut back, &GOOGLE);
     assert_eq!(back.repeat, Some(weekly()));
-}
-
-#[test]
-fn a_repeat_already_in_a_file_counts_as_made_here() {
-    let mut ex = Extras::from_text("task=old\nrepeat=FREQ=DAILY\n\n");
-    let mut t = task("old", "Bins", on(1, 4));
-    ex.apply(&mut t, &GOOGLE);
-    set(&mut ex, &t, Some(weekly()));
-    assert!(ex.series.is_empty());
-    assert!(ex.to_text().contains("repeat=FREQ=WEEKLY\nmade=1\n"));
-    // Never, then a rule again: still its own.
-    set(&mut ex, &t, None);
-    set(&mut ex, &t, Some(weekly()));
-    assert!(ex.series.is_empty());
-}
-
-#[test]
-fn a_task_made_here_with_the_same_title_is_no_copy() {
-    let (mut ex, _) = bins();
-    let mut mine = task("mine", "Bins", on(1, 11));
-    mine.repeat = Some(Repeat::every(Freq::Daily, 1));
-    let _ = ex.strip_new(&mine, &GOOGLE);
-    ex.apply(&mut mine, &GOOGLE);
-    let v = shown(&ex, &[mine]);
-    assert_eq!(v[0].followed, None);
-    assert_eq!(v[0].repeat, Some(Repeat::every(Freq::Daily, 1)));
-    assert_eq!(entries(&v).len(), 1);
 }
 
 #[test]
@@ -255,21 +217,6 @@ fn an_open_copy_with_a_date_stands_in_for_the_entry_whatever_the_date() {
 }
 
 #[test]
-fn undoing_the_check_of_a_real_copy_shows_the_copy_alone() {
-    let (mut ex, _) = bins();
-    let mut copy = shown(&ex, &[task("c", "Bins", on(1, 11))]).remove(0);
-    let open = copy.clone();
-    copy.complete(Utc::now());
-    save(&mut ex, &copy);
-    ex.catch_up("g", std::slice::from_ref(&copy), &New_York);
-    assert_eq!(only(&ex).next, Due::Date(date(1, 18)));
-    save(&mut ex, &open);
-    let v = shown(&ex, std::slice::from_ref(&open));
-    assert_eq!(v.len(), 1, "no entry beside it: {v:?}");
-    assert!(v[0].is_open());
-}
-
-#[test]
 fn a_copy_arriving_after_its_entry_was_checked_off_moves_nothing_when_finished() {
     let (mut ex, _) = bins();
     let mut e = entry(&ex);
@@ -282,24 +229,6 @@ fn a_copy_arriving_after_its_entry_was_checked_off_moves_nothing_when_finished()
     assert!(copy.complete(Utc::now()));
     ex.catch_up("g", std::slice::from_ref(&copy), &New_York);
     assert_eq!(only(&ex).next, Due::Date(date(1, 18)));
-    assert_eq!(entry_due(&ex, &[copy]), on(1, 18));
-}
-
-#[test]
-fn checking_off_a_real_copy_is_an_ordinary_completion_and_moves_the_series_on() {
-    let (mut ex, _) = bins();
-    let mut copy = shown(&ex, &[task("c", "Bins", on(1, 11))]).remove(0);
-    assert!(copy.complete(Utc::now()));
-    assert!(copy.done);
-    assert_eq!(copy.due, on(1, 11));
-    let before = ex.clone();
-    save(&mut ex, &copy);
-    assert_eq!(ex.series, before.series, "the read moves it, not the save");
-    let sent = write_todo(&ex.strip_on(&copy, &GOOGLE, date(1, 11), &New_York));
-    assert!(
-        sent.contains("STATUS:COMPLETED") && !sent.contains("RRULE"),
-        "{sent}"
-    );
     assert_eq!(entry_due(&ex, &[copy]), on(1, 18));
 }
 
@@ -390,47 +319,6 @@ fn a_task_saved_without_having_been_given_a_repeat_ends_nothing() {
 }
 
 #[test]
-fn a_marked_copy_saved_for_another_reason_leaves_the_series_where_it_is() {
-    let (mut ex, seed) = bins();
-    let mut copy = shown(&ex, std::slice::from_ref(&seed)).remove(0);
-    ex.catch_up("g", &[done("c", "Bins", on(1, 11))], &New_York);
-    copy.notes = "green".into();
-    save(&mut ex, &copy);
-    assert_eq!(only(&ex).next, Due::Date(date(1, 18)));
-}
-
-#[test]
-fn a_new_rule_on_a_copy_replaces_the_series_once() {
-    let (mut ex, _) = bins();
-    let mut copy = shown(&ex, &[task("c", "Bins", on(1, 13))]).remove(0);
-    set(&mut ex, &copy, Some(Repeat::every(Freq::Daily, 1)));
-    let s = only(&ex);
-    assert_eq!(s.repeat.rrule(), "FREQ=DAILY");
-    assert_eq!(s.next, Due::Date(date(1, 13)));
-    // It moves on; a second save of the same change does not take it back.
-    ex.catch_up("g", &[done("d", "Bins", on(1, 20))], &New_York);
-    copy.repeat = Some(Repeat::every(Freq::Daily, 1));
-    save(&mut ex, &copy);
-    assert_eq!(only(&ex).next, Due::Date(date(1, 21)));
-}
-
-#[test]
-fn a_second_series_for_the_same_list_and_title_replaces_the_first() {
-    let (mut ex, _) = bins();
-    set(
-        &mut ex,
-        &task("x", " BINS ", on(1, 7)),
-        Some(Repeat::every(Freq::Monthly, 1)),
-    );
-    assert_eq!(only(&ex).repeat.rrule(), "FREQ=MONTHLY");
-    let mut other_list = task("y", "Bins", on(1, 7));
-    other_list.list = "h".into();
-    set(&mut ex, &other_list, Some(weekly()));
-    set(&mut ex, &task("z", "Glass", on(1, 7)), Some(weekly()));
-    assert_eq!(ex.series.len(), 3);
-}
-
-#[test]
 fn a_series_ends_with_its_count_and_an_undo_brings_it_back() {
     let mut ex = Extras::default();
     set(
@@ -474,39 +362,6 @@ fn a_finished_copy_on_or_past_the_last_date_ends_the_series() {
         Some(Repeat::from_rrule("FREQ=WEEKLY;COUNT=1")),
     );
     assert!(none.series.is_empty());
-}
-
-#[test]
-fn a_series_of_a_list_that_is_gone_is_hidden_and_kept() {
-    let (ex, _) = bins();
-    let mut v = Vec::new();
-    assert!(!ex.show("h", &mut v, &New_York));
-    assert!(v.is_empty());
-    let mut after = ex.clone();
-    after.catch_up("h", &[], &New_York);
-    assert_eq!(after, ex);
-}
-
-#[test]
-fn reading_changes_nothing_and_showing_twice_is_showing_once() {
-    let (ex, seed) = bins();
-    let before = ex.clone();
-    let tasks = [seed, done("c", "Bins", on(1, 11))];
-    let mut v = tasks.to_vec();
-    assert!(
-        ex.show("g", &mut v, &New_York),
-        "there is something to keep"
-    );
-    assert_eq!(ex, before);
-    let once: Vec<_> = v.iter().map(|t| (t.title.clone(), t.due)).collect();
-    ex.show("g", &mut v, &New_York);
-    let twice: Vec<_> = v.iter().map(|t| (t.title.clone(), t.due)).collect();
-    assert_eq!(once, twice);
-    assert_eq!(v.len(), 3);
-    // A series that ended takes its mark off the tasks.
-    Extras::default().show("g", &mut v, &New_York);
-    assert_eq!(v.len(), 2);
-    assert!(v.iter().all(|t| t.repeat.is_none() && t.followed.is_none()));
 }
 
 #[test]
@@ -614,17 +469,6 @@ fn the_entry_reaches_no_list() {
 }
 
 #[test]
-fn a_copy_moved_to_a_list_that_stores_repeats_does_not_take_the_series_rule() {
-    let (mut ex, seed) = bins();
-    let mut copy = shown(&ex, &[seed]).remove(0);
-    copy.list = "local".into();
-    assert_eq!(ex.strip(&copy, &Caps::FULL).repeat, None);
-    let mut own = task("o", "Own", on(1, 4));
-    own.repeat = Some(weekly());
-    assert_eq!(ex.strip(&own, &Caps::FULL).repeat, Some(weekly()));
-}
-
-#[test]
 fn a_series_is_written_with_keys_every_program_keeps() {
     let mut ex = Extras::default();
     let mut t = task("s", "50% off\ncheck", Some(Due::DateTime(at(1, 31, 9, 5))));
@@ -647,15 +491,6 @@ fn a_series_is_written_with_keys_every_program_keeps() {
         "task=followed-series:seed\ndue=20270111T000000\nrepeat=FREQ=WEEKLY\nsection=Bins\nparent=g\n\n"
     );
     assert_eq!(Extras::from_text(&ex.to_text()), ex);
-}
-
-#[test]
-fn an_older_file_reads_as_before() {
-    let text = "task=u\ndue=20270305T093000\nrepeat=FREQ=DAILY\nflagged=1\n\nlist=g\nsection=A\n\n";
-    let ex = Extras::from_text(text);
-    assert!(ex.series.is_empty());
-    assert_eq!(ex.sections("g"), ["A"]);
-    assert_eq!(ex.to_text(), text);
 }
 
 fn catch_up(path: &Path, tasks: &[Task]) -> Extras {
@@ -702,26 +537,6 @@ fn dates(v: &[Due]) -> Vec<String> {
 }
 
 #[test]
-fn later_dates_lie_after_the_due_and_within_the_range() {
-    let mut t = task("r", "Water", on(1, 11));
-    t.repeat = Some(weekly());
-    let later = |from, to, limit| dates(&later_dates(&t, from, to, limit, &New_York));
-    assert_eq!(
-        later(date(1, 1), date(2, 1), 100),
-        ["2027-01-18", "2027-01-25"],
-        "not the due itself, nor the end"
-    );
-    assert_eq!(
-        later(date(1, 25), date(2, 2), 100),
-        ["2027-01-25", "2027-02-01"]
-    );
-    assert_eq!(later(date(1, 1), date(6, 1), 1), ["2027-01-18"]);
-    let mut finished = t.clone();
-    finished.done = true;
-    assert!(later_dates(&finished, date(1, 1), date(6, 1), 9, &New_York).is_empty());
-}
-
-#[test]
 fn later_dates_count_down_and_keep_the_day_of_a_month_end() {
     let mut t = task("r", "Rent", on(1, 31));
     t.repeat = Some(Repeat::from_rrule("FREQ=MONTHLY;COUNT=4"));
@@ -730,149 +545,6 @@ fn later_dates_count_down_and_keep_the_day_of_a_month_end() {
         ["2027-02-28", "2027-03-31", "2027-04-30"]
     );
     assert_eq!(t.repeat.unwrap().rrule(), "FREQ=MONTHLY;COUNT=4");
-}
-
-#[test]
-fn a_year_of_a_daily_task_is_quick() {
-    let mut t = task("r", "Water", on(1, 1));
-    t.repeat = Some(Repeat::every(Freq::Daily, 1));
-    let started = std::time::Instant::now();
-    let v = later_dates(
-        &t,
-        date(1, 1),
-        NaiveDate::from_ymd_opt(2028, 1, 1).unwrap(),
-        1000,
-        &New_York,
-    );
-    assert!(
-        started.elapsed().as_millis() < 500,
-        "{:?}",
-        started.elapsed()
-    );
-    assert_eq!(v.len(), 364);
-}
-
-#[test]
-fn one_task_of_a_series_draws_its_later_dates_on_the_series_days() {
-    let (ex, seed) = bins();
-    let range = |t: &Task| dates(&later_dates(t, date(1, 1), date(2, 2), 9, &New_York));
-    // The entry, with a finished copy beside it.
-    let v = shown(&ex, std::slice::from_ref(&seed));
-    assert!(range(&v[0]).is_empty());
-    assert_eq!(range(&v[1]), ["2027-01-18", "2027-01-25", "2027-02-01"]);
-    // Of several open copies the latest draws, whichever is read first; the dates stay Mondays.
-    let (old, new) = (task("old", "Bins", on(1, 4)), task("c", "Bins", on(1, 13)));
-    for tasks in [[old.clone(), new.clone()], [new, old]] {
-        let v = shown(&ex, &tasks);
-        assert_eq!(v.len(), 2);
-        for t in &v {
-            if t.uid == "old" {
-                assert!(range(t).is_empty());
-            } else {
-                assert_eq!(range(t), ["2027-01-18", "2027-01-25", "2027-02-01"]);
-            }
-        }
-    }
-}
-
-#[test]
-fn later_dates_of_a_copy_are_the_series_dates_after_its_own_due() {
-    let (ex, _) = bins();
-    let range = |due, to, limit| {
-        let v = shown(&ex, &[task("c", "Bins", due)]);
-        dates(&later_dates(&v[0], date(1, 1), to, limit, &New_York))
-    };
-    // Due before the next date: the next date is one of them.
-    assert_eq!(
-        range(on(1, 4), date(1, 26), 9),
-        ["2027-01-11", "2027-01-18", "2027-01-25"]
-    );
-    assert_eq!(range(on(1, 4), date(1, 26), 1), ["2027-01-11"]);
-    assert!(range(on(1, 4), date(1, 26), 0).is_empty());
-    assert!(
-        range(on(1, 4), date(1, 11), 9).is_empty(),
-        "the end is left out"
-    );
-    // Due past it: nothing up to and including its own day.
-    assert_eq!(
-        range(on(1, 25), date(2, 9), 9),
-        ["2027-02-01", "2027-02-08"]
-    );
-}
-
-#[test]
-fn an_entry_is_no_parent_a_list_is_told_of() {
-    let mut t = task("kid", "Lids", on(1, 8));
-    t.parent = Some("followed-series:seed".into());
-    for caps in [GOOGLE, Caps::FULL] {
-        let mut ex = Extras::default();
-        let sent = ex.strip_on(&t, &caps, date(1, 6), &New_York);
-        assert_eq!(sent.parent, None);
-        assert!(
-            !ex.to_text().contains("followed-series"),
-            "{}",
-            ex.to_text()
-        );
-    }
-    assert!(!write_todo_in(&t, &New_York).contains("RELATED-TO"));
-}
-
-#[test]
-fn a_write_that_failed_takes_back_the_series_it_made() {
-    let mut ex = Extras::default();
-    let before = ex.clone();
-    set(&mut ex, &done("seed", "Bins", on(1, 4)), Some(weekly()));
-    assert!(ex.series("followed-series:seed").is_some());
-    ex.restore("seed", &before);
-    assert!(ex.series("followed-series:seed").is_none());
-}
-
-#[test]
-fn what_a_list_holds_of_the_tasks_shown_has_neither_entry_nor_series_repeat() {
-    let (ex, seed) = bins();
-    let v = shown(&ex, &[seed]);
-    assert_eq!(v[0].repeat, Some(weekly()));
-    let copy = as_stored(&v[0]).expect("a real task");
-    assert_eq!((copy.repeat, copy.followed), (None, None));
-    assert_eq!(as_stored(&v[1]), None);
-    // A repeat of the list's own stays.
-    let mut own = task("o", "Own", on(1, 8));
-    own.repeat = Some(weekly());
-    assert_eq!(as_stored(&own).and_then(|t| t.repeat), Some(weekly()));
-}
-
-#[test]
-fn following_a_read_keeps_in_the_file_how_far_the_series_got() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("extras.txt");
-    let (made, _) = bins();
-    let mut ex = Extras::update(&path, |x| *x = made.clone()).unwrap();
-    let before = crate::extras::Stamp::of(&path);
-    let mut tasks = vec![done("c", "Bins", on(1, 18))];
-    ex.follow_in(&path, "g", &mut tasks, &New_York).unwrap();
-    assert_eq!(tasks[1].due, on(1, 25));
-    assert_eq!(
-        tasks[1].followed.as_ref().map(|f| f.next.date()),
-        Some(date(1, 25))
-    );
-    let kept = Extras::load(&path).unwrap();
-    assert_eq!(only(&kept).next, on(1, 25).unwrap());
-    assert!(kept.follows("g") && !kept.follows("h"));
-    assert_ne!(crate::extras::Stamp::of(&path), before);
-}
-
-#[test]
-fn a_file_that_is_not_there_has_the_default_stamp() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("extras.txt");
-    assert_eq!(
-        crate::extras::Stamp::of(&path),
-        crate::extras::Stamp::default()
-    );
-    Extras::update(&path, |x| x.set_sections("g", &["a".into()])).unwrap();
-    let one = crate::extras::Stamp::of(&path);
-    assert_ne!(one, crate::extras::Stamp::default());
-    assert_eq!(crate::extras::Stamp::of(&path), one, "nothing was written");
 }
 
 fn timed(m: u32, d: u32, h: u32, min: u32) -> Option<Due> {
@@ -910,35 +582,18 @@ fn an_open_copy_shows_the_series_time_and_notify_on_its_own_date() {
 }
 
 #[test]
-fn a_copy_keeps_the_time_and_notify_it_has_of_its_own() {
-    let (ex, mut copy) = reminding();
-    copy.due = timed(1, 11, 17, 30);
-    copy.notify = Some(60);
-    let t = copy_shown(&ex, &copy);
-    assert_eq!((t.due, t.notify), (timed(1, 11, 17, 30), Some(60)));
-    assert_eq!(as_stored(&t).map(|t| t.due), Some(timed(1, 11, 17, 30)));
-}
-
-#[test]
-fn a_finished_copy_is_given_no_time_and_no_notify() {
-    let (ex, _) = reminding();
-    let t = copy_shown(&ex, &done("old", "Bins", on(1, 4)));
-    assert_eq!((t.due, t.notify), (on(1, 4), None));
-}
-
-#[test]
-fn showing_again_changes_nothing_and_a_copy_of_what_was_read_has_nothing_given() {
-    let (ex, copy) = reminding();
-    let mut v = vec![copy];
-    ex.show("g", &mut v, &New_York);
-    let once = v.clone();
-    ex.show("g", &mut v, &New_York);
-    assert_eq!(v, once);
-    let t = as_stored(&v[0]).expect("a real task");
-    assert_eq!((t.due, t.notify, t.repeat), (on(1, 11), None, None));
-    // With the series gone, what it gave goes too.
-    Extras::default().show("g", &mut v, &New_York);
-    assert_eq!((v[0].due, v[0].notify), (on(1, 11), None));
+fn a_new_time_or_notify_on_a_copy_is_the_series_from_then_on() {
+    let (mut ex, copy) = reminding();
+    let mut t = copy_shown(&ex, &copy);
+    t.due = timed(1, 11, 18, 0);
+    t.notify = Some(60);
+    save(&mut ex, &t);
+    assert_eq!(only(&ex).next, Due::DateTime(at(1, 11, 18, 0)));
+    assert_eq!(only(&ex).notify, Some(60));
+    // Another repeat for the same list and title takes the place of this one.
+    let again = Some(Repeat::every(Freq::Monthly, 1));
+    set(&mut ex, &task("x", "bins", on(1, 7)), again);
+    assert_eq!(only(&ex).repeat.rrule(), "FREQ=MONTHLY");
 }
 
 #[test]
@@ -962,87 +617,4 @@ fn saving_a_copy_sends_and_keeps_nothing_it_was_given() {
     ex.series.clear();
     let t = again(&ex, copy);
     assert_eq!((t.due, t.notify), (on(1, 11), None));
-}
-
-#[test]
-fn a_new_time_or_notify_on_a_copy_is_the_series_from_then_on() {
-    let (mut ex, copy) = reminding();
-    let mut t = copy_shown(&ex, &copy);
-    t.due = timed(1, 11, 18, 0);
-    t.notify = Some(60);
-    let sent = set_copy(&mut ex, &t);
-    assert_eq!((sent.due, sent.notify), (on(1, 11), None));
-    assert_eq!(only(&ex).next, Due::DateTime(at(1, 11, 18, 0)));
-    assert_eq!(only(&ex).notify, Some(60));
-    // The copy holds neither as its own: a later change of the series reaches it.
-    let e = again(&ex, copy.clone());
-    assert_eq!((e.due, e.notify), (timed(1, 11, 18, 0), Some(60)));
-    let second = task("second", "Bins", on(1, 12));
-    let mut e = copy_shown(&ex, &second);
-    e.due = timed(1, 12, 20, 0);
-    e.notify = Some(5);
-    set_copy(&mut ex, &e);
-    let t = again(&ex, copy.clone());
-    assert_eq!((t.due, t.notify), (timed(1, 11, 20, 0), Some(5)));
-    let later = copy_shown(&ex, &done("copy", "Bins", on(1, 11)));
-    let v = shown(&ex, std::slice::from_ref(&later));
-    assert_eq!(entries(&v)[0].due, timed(1, 18, 20, 0));
-    assert_eq!(entries(&v)[0].notify, Some(5));
-}
-
-#[test]
-fn notify_and_time_turned_off_on_a_copy_stay_off() {
-    let (mut ex, copy) = reminding();
-    let mut t = copy_shown(&ex, &copy);
-    t.notify = None;
-    set_copy(&mut ex, &t);
-    assert_eq!(only(&ex).notify, None);
-    let mut t = again(&ex, copy.clone());
-    assert_eq!((t.due, t.notify), (timed(1, 11, 9, 0), None));
-    t.due = on(1, 11);
-    set_copy(&mut ex, &t);
-    assert_eq!(only(&ex).next, Due::Date(date(1, 11)));
-    assert_eq!(again(&ex, copy).due, on(1, 11));
-}
-
-#[test]
-fn a_copys_own_notify_turned_off_does_not_come_back_from_the_series() {
-    let (mut ex, mut copy) = reminding();
-    copy.notify = Some(60);
-    let mut t = copy_shown(&ex, &copy);
-    t.notify = None;
-    set_copy(&mut ex, &t);
-    copy.notify = None;
-    assert_eq!(again(&ex, copy).notify, None);
-}
-
-#[test]
-fn checking_a_copy_off_leaves_the_series_its_time_and_notify() {
-    let (mut ex, copy) = reminding();
-    let mut t = copy_shown(&ex, &copy);
-    t.complete(Utc::now());
-    let sent = set_copy(&mut ex, &t);
-    assert_eq!((sent.due, sent.notify), (on(1, 11), None));
-    assert_eq!(only(&ex).next, Due::DateTime(at(1, 11, 9, 0)));
-    assert_eq!(only(&ex).notify, Some(15));
-}
-
-fn set_copy(ex: &mut Extras, t: &Task) -> Task {
-    ex.strip_on(t, &GOOGLE, date(1, 6), &New_York)
-}
-
-#[test]
-fn saving_a_copy_with_its_own_time_and_notify_leaves_the_series_and_keeps_them() {
-    let (mut ex, mut copy) = reminding();
-    copy.due = timed(1, 11, 17, 30);
-    copy.notify = Some(60);
-    let mut t = copy_shown(&ex, &copy);
-    t.flagged = true;
-    set_copy(&mut ex, &t);
-    assert_eq!(only(&ex).next, Due::DateTime(at(1, 11, 9, 0)));
-    assert_eq!(only(&ex).notify, Some(15));
-    copy.due = on(1, 11);
-    copy.notify = None;
-    let t = again(&ex, copy);
-    assert_eq!((t.due, t.notify), (timed(1, 11, 17, 30), Some(60)));
 }

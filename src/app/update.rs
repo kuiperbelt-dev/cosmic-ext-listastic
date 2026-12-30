@@ -297,7 +297,7 @@ impl App {
             }
             Message::Accounts(list) => {
                 if self.sign_ins.set(list) {
-                    log("an account works again");
+                    cosmic_ext_log::debug!("account-back", "an account works again");
                     self.read_again();
                 }
             }
@@ -344,7 +344,11 @@ impl App {
             Message::DrawerClose => self.close_drawer(),
             Message::OpenUrl(url) => {
                 if let Err(e) = std::process::Command::new("xdg-open").arg(url).spawn() {
-                    log(&format!("the link could not be opened: {:?}", e.kind()));
+                    cosmic_ext_log::error!(
+                        "open-failed",
+                        "The link could not be opened: {:?}",
+                        e.kind()
+                    );
                 }
             }
             Message::Key {
@@ -365,6 +369,7 @@ impl App {
                 self.drag_end();
                 self.list_drag_end();
             }
+            Message::DragOut => self.drag_left(),
             Message::ListPress(id) => self.list_drag = Some(ListDrag { id, moved: false }),
             Message::DragSection(name) => self.drag_into_section(&name),
             Message::DragList(id, slot) => {
@@ -455,6 +460,7 @@ impl App {
             Message::RepeatUndo(n) => self.repeat_undo(n),
             Message::RepeatClose(n) => self.repeat_close(n),
             Message::CloseToast(id) => self.close_toast(id),
+            Message::Scrap(msg) => return self.scrap_message(msg),
             Message::Surface(a) => self.menus.send(a),
         }
         Task::none()

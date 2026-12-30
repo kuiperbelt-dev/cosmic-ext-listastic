@@ -145,7 +145,10 @@ impl Answer {
             })
         })?;
         if answer.is_none() {
-            crate::log("a snooze or dismiss was refused: the reminders could not be read in time");
+            cosmic_ext_log::error!(
+                "snooze-refused",
+                "A snooze or dismiss was refused: the reminders could not be read in time"
+            );
         }
         Some(answer)
     }

@@ -13,6 +13,8 @@ pub enum Kind {
     Move,
     Delete,
     Date,
+    /// By another app.
+    Add,
 }
 
 /// A reminder before and after a step; `None` where it did not exist.
@@ -52,17 +54,18 @@ impl History {
 
     /// A new date of one reminder. Dates set one after the other while it is selected, as typing one does, are
     /// one step.
-    pub(super) fn record_date(&mut self, before: Reminder, after: Reminder) {
+    pub(super) fn record_date(&mut self, before: Reminder, after: Reminder) -> u64 {
         if self.open_date
-            && let Some(Step { changes, .. }) = self.undo.last_mut()
+            && let Some(Step { id, changes, .. }) = self.undo.last_mut()
             && let [(_, Some(last))] = changes.as_mut_slice()
             && last.uid == after.uid
         {
             *last = after;
-            return;
+            return *id;
         }
-        self.record(Kind::Date, vec![(Some(before), Some(after))]);
+        let step = self.record(Kind::Date, vec![(Some(before), Some(after))]);
         self.open_date = true;
+        step
     }
 
     pub(super) fn seal(&mut self) {
@@ -142,15 +145,13 @@ impl App {
         }
     }
 
-    /// The person's own change of a date or time, which Undo takes back.
-    pub(super) fn change_due(&mut self, uid: &str, due: Option<Due>) {
-        let Some(before) = self.task(uid).cloned() else {
-            return;
-        };
+    /// The person's own change of a date or time, which Undo takes back. Returns the step that does, when
+    /// the date changed.
+    pub(super) fn change_due(&mut self, uid: &str, due: Option<Due>) -> Option<u64> {
+        let before = self.task(uid)?.clone();
         self.edit(uid, |t| t.set_due(due));
-        if let Some(after) = self.task(uid).filter(|t| t.due != before.due).cloned() {
-            self.history.record_date(before, after);
-        }
+        let after = self.task(uid).filter(|t| t.due != before.due)?.clone();
+        Some(self.history.record_date(before, after))
     }
 
     /// The step Ctrl+Z takes back, or with `id` the one a toast belongs to.

@@ -2,6 +2,7 @@
 //! fields, and says when the next of those reminders is due. Nothing here polls the lists: EDS views and
 //! inotify report changes.
 
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
@@ -13,9 +14,10 @@ use eds_calendar::alerts::EXTRAS_DIR;
 use eds_calendar::{Client, Config, Handle, Kind, Reply, Request, Source};
 use reminders_core::{Caps, Extras};
 
+use crate::Spell;
 use crate::kept::{self, Book};
-use crate::log;
 use crate::reminder::Reminder;
+use cosmic_ext_log::{debug, error, info, warning};
 
 /// How long after a change the lists are read. A program writes its kept fields before the task, so a
 /// read at once could see one without the other.
@@ -68,6 +70,12 @@ pub struct Watch {
     reading: usize,
     /// The sources could not be listed, or a list not read; tried again at the next recheck.
     failed: bool,
+    /// What the log was last told is failing.
+    listing_failed: Spell,
+    extras_failed: Spell,
+    save_failed: Spell,
+    /// The lists that could not be read.
+    unread: HashSet<String>,
 }
 
 /// Where the worker's replies go.
@@ -84,6 +92,10 @@ impl Watch {
             read_due: None,
             reading: 0,
             failed: false,
+            listing_failed: Spell::default(),
+            extras_failed: Spell::default(),
+            save_failed: Spell::default(),
+            unread: HashSet::new(),
         }
     }
 
@@ -102,7 +114,7 @@ impl Watch {
             return;
         }
         let worker = eds_calendar::start(Config {
-            log: Arc::new(|l| say!("{l}")),
+            log: Arc::new(crate::library_line),
             answer_each: true,
             ..Config::default()
         });
@@ -124,6 +136,9 @@ impl Watch {
         match Client::connect(None, TIMEOUT).and_then(|c| kept_lists(&c)) {
             Ok(lists) => {
                 self.failed = false;
+                if self.listing_failed.ends() {
+                    info!("lists-recovered", "The task lists are listed again");
+                }
                 // Sources report many changes, as of their status; only another set of lists is news.
                 if self
                     .lists
@@ -135,10 +150,11 @@ impl Watch {
                     self.lists = lists;
                     return;
                 }
-                log(&format!(
+                debug!(
+                    "kept-lists",
                     "{} task list(s) store no notify time",
                     lists.len()
-                ));
+                );
                 let uids: Vec<&str> = lists.iter().map(|s| s.uid.as_str()).collect();
                 self.book.keep_lists(&uids);
                 self.lists = lists;
@@ -147,7 +163,9 @@ impl Watch {
                 self.read();
             }
             Err(e) => {
-                log(&format!("task lists not listed: {e}"));
+                if self.listing_failed.begins() {
+                    warning!("lists-failed", "The task lists could not be listed: {e}");
+                }
                 self.failed = true;
                 // Its watch on the sources says when EDS is back.
                 worker.send(Request::Watch(Vec::new()));
@@ -158,8 +176,24 @@ impl Watch {
     fn read(&mut self) {
         self.read_due = None;
         match Extras::load(&self.extras_path) {
-            Ok(extras) => self.extras = extras,
-            Err(e) => log(&format!("kept fields not read: {:?}", e.kind())),
+            Ok(extras) => {
+                if self.extras_failed.ends() {
+                    info!(
+                        "kept-recovered",
+                        "The reminder times kept here are read again"
+                    );
+                }
+                self.extras = extras;
+            }
+            Err(e) => {
+                if self.extras_failed.begins() {
+                    warning!(
+                        "kept-unreadable",
+                        "The reminder times kept here could not be read: {:?}",
+                        e.kind()
+                    );
+                }
+            }
         }
         if let Some(worker) = &self.worker
             && !self.lists.is_empty()
@@ -189,9 +223,17 @@ impl Watch {
                         continue;
                     };
                     let read = match read {
-                        Ok(read) => read,
+                        Ok(read) => {
+                            if self.unread.remove(&uid) && self.unread.is_empty() {
+                                info!("read-recovered", "All task lists are read again");
+                            }
+                            read
+                        }
                         Err(e) => {
-                            log(&format!("a task list not read: {e}"));
+                            let first = self.unread.is_empty();
+                            if self.unread.insert(uid.clone()) && first {
+                                warning!("read-failed", "A task list could not be read: {e}");
+                            }
                             self.failed = true;
                             continue;
                         }
@@ -202,11 +244,12 @@ impl Watch {
                         .map(|t| (t.uid.as_str(), t.ics.as_str()))
                         .collect();
                     let items = kept::items(&uid, &todos, &caps, &self.extras, &here);
-                    log(&format!(
+                    debug!(
+                        "tasks-read",
                         "{} task(s) read, {} reminder(s) to time",
                         todos.len(),
                         items.len()
-                    ));
+                    );
                     self.book.set_list(&uid, items, now, &here);
                 }
                 self.save();
@@ -261,8 +304,21 @@ impl Watch {
     }
 
     pub fn save(&mut self) {
-        if let Err(e) = self.book.save() {
-            log(&format!("kept reminders not saved: {:?}", e.kind()));
+        match self.book.save() {
+            Ok(_) => {
+                if self.save_failed.ends() {
+                    info!("save-recovered", "The kept reminders are saved again");
+                }
+            }
+            Err(e) => {
+                if self.save_failed.begins() {
+                    error!(
+                        "save-failed",
+                        "The kept reminders could not be saved: {:?}",
+                        e.kind()
+                    );
+                }
+            }
         }
     }
 }
@@ -288,7 +344,10 @@ pub fn watch_file(path: PathBuf, on_change: impl Fn() + Send + 'static) -> std::
                     if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
                         continue;
                     }
-                    log("the kept fields are no longer watched");
+                    warning!(
+                        "watch-failed",
+                        "Changes to the reminder times kept here are no longer watched"
+                    );
                     return;
                 };
                 if names(&buf[..n]).any(|n| n == name) {

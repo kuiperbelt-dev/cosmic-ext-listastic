@@ -184,6 +184,8 @@ pub enum Message {
     DragStart(String),
     DragOver(String),
     DragEnd,
+    /// The dragged reminder has left the window, for another program.
+    DragOut,
     DragSection(String),
     /// The pointer pressed a list in the sidebar.
     ListPress(String),
@@ -279,6 +281,8 @@ pub enum Message {
         captured: bool,
     },
     CloseToast(ToastId),
+    /// Another app asks about a reminder, or one is to be copied as a card.
+    Scrap(crate::scrap::Msg),
     Surface(cosmic::surface::Action<Message>),
 }
 

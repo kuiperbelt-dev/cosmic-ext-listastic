@@ -67,7 +67,7 @@ pub struct Series {
 }
 
 /// What a task carries while its repeat comes from a series.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Followed {
     pub series: String,
     /// The rule as it was put on the task, to tell a changed choice from an unchanged one.
@@ -119,8 +119,10 @@ impl Followed {
     }
 }
 
-fn title_key(title: &str) -> String {
-    title.trim().to_lowercase()
+/// What makes two titles the same: their words, whatever the case and the spaces.
+pub(crate) fn title_key(title: &str) -> String {
+    let words: Vec<&str> = title.split_whitespace().collect();
+    words.join(" ").to_lowercase()
 }
 
 impl Series {

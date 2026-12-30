@@ -40,7 +40,7 @@ def run(*args):
 
 def linked_crates():
     out = run("cargo", "tree", "-e", "normal", "--target", "x86_64-unknown-linux-gnu",
-              "--prefix", "none", "--format", "{p}")
+              "--prefix", "none", "--format", "{p}", "-p", "cosmic-ext-alerts")
     return {m.groups() for m in map(lambda l: re.match(r"(\S+) v(\S+)", l), out.splitlines()) if m}
 
 

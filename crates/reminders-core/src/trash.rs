@@ -218,9 +218,9 @@ fn read(path: &Path) -> io::Result<File> {
         .find(|p| !p.exists())
         .expect("a free name");
     std::fs::rename(path, aside)?;
-    say!(
-        "{} the list of deleted reminders could not be read and was set aside",
-        crate::clock()
+    crate::trouble(
+        "trash-set-aside",
+        "The list of deleted reminders could not be read and was set aside",
     );
     Ok(File::default())
 }

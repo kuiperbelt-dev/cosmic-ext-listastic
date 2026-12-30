@@ -11,13 +11,14 @@ use chrono_tz::Tz;
 use unicode_normalization::UnicodeNormalization;
 use zbus::blocking::Proxy;
 
+use crate::attach::is_file_link;
 use crate::client::{Error, code, stored_components};
 use crate::ical::{Event, Status, parse_events, to_utc, wall_time};
 use crate::past::Past;
 use crate::recur::{self, Ruled};
 use crate::spread::{Spread, echoes, without_echoes};
 use crate::steps::{Day, Move, Parts, lasting_lines, parts};
-use crate::text::split_line;
+use crate::text::{split_line, unfold};
 use crate::write::{self, blocks_of, name_of, plain, top_level};
 
 /// No day has this RECURRENCE-ID.
@@ -56,13 +57,11 @@ pub(crate) fn same_version(a: &[String], b: &[String]) -> bool {
 
 /// `component` marked as made from the version `etag`, which EDS then asks the server to replace, and no other.
 pub(crate) fn with_etag(component: &str, etag: &str) -> String {
-    let Some(mut block) = blocks_of(component).into_iter().next() else {
-        return component.to_string();
-    };
-    block.retain(|l| !top_level(l) || name_of(l) != ETAG);
-    let end = block.len() - 1;
-    block.insert(end, format!("{ETAG}:{etag}"));
-    plain(&block)
+    let mut lines = unfold(component);
+    lines.retain(|l| !l.is_empty() && name_of(l) != ETAG);
+    let end = lines.len().saturating_sub(1);
+    lines.insert(end, format!("{ETAG}:{etag}"));
+    plain(&lines)
 }
 
 /// Like [`fetch`], once the server's reads have caught up with what EDS knows of its own writes: `old` is what was
@@ -337,6 +336,8 @@ pub(crate) fn lines_but(text: &str, but: &[&str]) -> Vec<String> {
         .into_iter()
         .filter(|l| !top_level(l) || !but.contains(&name_of(l).as_str()))
         .filter(|l| !top_level(l) || !but.contains(&OWN_LINES) || !l.starts_with(OWN_LINES))
+        // EDS makes its own copy of an attached file in each calendar and links to that.
+        .filter(|l| !top_level(l) || !is_file_link(l))
         // EDS gives an alarm another one each time it reads the event from the server.
         .filter(|l| top_level(l) || !l.contains("X-EVOLUTION-ALARM-UID"))
         .filter_map(|l| if top_level(&l) { said(&l) } else { Some(l) })

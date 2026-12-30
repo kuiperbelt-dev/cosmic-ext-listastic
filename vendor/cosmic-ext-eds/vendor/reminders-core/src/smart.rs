@@ -206,25 +206,31 @@ pub fn smart_sections(list: SmartList, tasks: &[Task], now: NaiveDateTime) -> Ve
                 .collect()
         }
         SmartList::Scheduled => {
+            let (late, ids): (Vec<usize>, Vec<usize>) = ids
+                .into_iter()
+                .partition(|&i| tasks[i].due.is_some_and(|d| d.is_overdue(now)));
             let mut days: Vec<NaiveDate> = ids
                 .iter()
                 .filter_map(|&i| tasks[i].due.map(|d| d.date()))
                 .collect();
             days.sort();
             days.dedup();
-            days.into_iter()
-                .map(|day| Section {
-                    key: SectionKey::Day(day),
-                    rows: nest(
-                        tasks,
-                        ids.iter()
-                            .copied()
-                            .filter(|&i| tasks[i].due.map(|d| d.date()) == Some(day))
-                            .collect(),
-                        by_due,
-                    ),
-                })
-                .collect()
+            let overdue = Section {
+                key: SectionKey::Overdue,
+                rows: nest(tasks, late, by_due),
+            };
+            let by_day = days.into_iter().map(|day| Section {
+                key: SectionKey::Day(day),
+                rows: nest(
+                    tasks,
+                    ids.iter()
+                        .copied()
+                        .filter(|&i| tasks[i].due.map(|d| d.date()) == Some(day))
+                        .collect(),
+                    by_due,
+                ),
+            });
+            std::iter::once(overdue).chain(by_day).collect()
         }
         SmartList::Completed => {
             let mut v = ids;
@@ -353,25 +359,6 @@ mod tests {
         t
     }
 
-    #[test]
-    fn a_cancelled_task_is_in_no_smart_list_and_no_list_view() {
-        let mut c = task("c", date(21));
-        c.status = crate::model::Status::Cancelled;
-        let now = at(21, 12);
-        for l in [
-            SmartList::Today,
-            SmartList::Scheduled,
-            SmartList::All,
-            SmartList::Completed,
-        ] {
-            assert!(!matches(l, &c, now), "{l:?}");
-        }
-        let tasks = vec![c];
-        let secs = list_sections(&tasks, "l", true, &[]);
-        assert!(secs.iter().all(|s| s.rows.is_empty()));
-        assert_eq!(open_count(&tasks, "l"), 0);
-    }
-
     fn dt(d: u32, h: u32) -> Option<Due> {
         Some(Due::DateTime(at(d, h)))
     }
@@ -433,20 +420,6 @@ mod tests {
     }
 
     #[test]
-    fn counts_are_of_open_tasks() {
-        let c = counts(&sample(), now());
-        assert_eq!(
-            c,
-            Counts {
-                today: 4,
-                scheduled: 5,
-                all: 7,
-                flagged: 1
-            }
-        );
-    }
-
-    #[test]
     fn today_sections() {
         let mut t = sample();
         t.push(task("afternoon", dt(21, 15)));
@@ -473,55 +446,6 @@ mod tests {
             uids(&t, &s[3]),
             vec![("early", 0), ("later-today", 0), ("morning-later", 0)]
         );
-    }
-
-    #[test]
-    fn a_morning_task_still_ahead_is_in_the_morning() {
-        let t = vec![task("a", dt(21, 11))];
-        let early = at(21, 7);
-        let s = smart_sections(SmartList::Today, &t, early);
-        assert_eq!(s[0].key, SectionKey::Morning);
-    }
-
-    #[test]
-    fn scheduled_groups_by_day_in_order() {
-        let t = sample();
-        let s = smart_sections(SmartList::Scheduled, &t, now());
-        let days: Vec<_> = s.iter().map(|x| x.key.clone()).collect();
-        let d = |n| SectionKey::Day(NaiveDate::from_ymd_opt(2026, 12, n).unwrap());
-        assert_eq!(days, vec![d(20), d(21), d(22)]);
-        assert_eq!(
-            uids(&t, &s[1]),
-            vec![("today-date", 0), ("overdue-time", 0), ("later-today", 0)]
-        );
-    }
-
-    #[test]
-    fn completed_is_newest_first() {
-        use chrono::{TimeZone, Utc};
-        let mut a = task("a", None);
-        a.done = true;
-        a.completed = Some(Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap());
-        let mut b = task("b", None);
-        b.done = true;
-        b.completed = Some(Utc.with_ymd_and_hms(2026, 12, 2, 0, 0, 0).unwrap());
-        let t = vec![a, b, task("open", None)];
-        let s = smart_sections(SmartList::Completed, &t, now());
-        assert_eq!(uids(&t, &s[0]), vec![("b", 0), ("a", 0)]);
-    }
-
-    #[test]
-    fn empty_views_have_no_sections() {
-        assert!(smart_sections(SmartList::Flagged, &[task("a", None)], now()).is_empty());
-    }
-
-    #[test]
-    fn a_subtask_nests_under_a_parent_in_the_same_view() {
-        let mut child = task("child", dt(21, 20));
-        child.parent = Some("parent".into());
-        let t = vec![child, task("parent", dt(21, 20))];
-        let s = smart_sections(SmartList::Today, &t, now());
-        assert_eq!(uids(&t, &s[0]), vec![("parent", 0), ("child", 1)]);
     }
 
     #[test]
@@ -561,43 +485,6 @@ mod tests {
     }
 
     #[test]
-    fn declared_section_order_wins_and_empty_sections_show() {
-        let mut a = task("a", None);
-        a.section = Some("Kitchen".into());
-        let mut b = task("b", None);
-        b.section = Some("Attic".into());
-        let mut c = task("c", None);
-        c.section = Some("Zed".into());
-        let t = vec![a, b, c];
-        let order: Vec<String> = ["Kitchen", "Empty", "Attic"].map(String::from).to_vec();
-        let keys: Vec<_> = list_sections(&t, "l", false, &order)
-            .into_iter()
-            .map(|x| x.key)
-            .collect();
-        assert_eq!(
-            keys,
-            vec![
-                SectionKey::Named("Kitchen".into()),
-                SectionKey::Named("Empty".into()),
-                SectionKey::Named("Attic".into()),
-                SectionKey::Named("Zed".into()),
-            ]
-        );
-    }
-
-    #[test]
-    fn completed_tasks_are_hidden_unless_asked() {
-        let mut d = task("d", None);
-        d.done = true;
-        let t = vec![d, task("o", None)];
-        assert_eq!(
-            uids(&t, &list_sections(&t, "l", false, &[])[0]),
-            vec![("o", 0)]
-        );
-        assert_eq!(list_sections(&t, "l", true, &[])[0].rows.len(), 2);
-    }
-
-    #[test]
     fn manual_order_beats_due_and_title() {
         let mut a = task("a", date(22));
         a.order = Some(2);
@@ -607,77 +494,5 @@ mod tests {
         let t = vec![a, b, c];
         let s = list_sections(&t, "l", false, &[]);
         assert_eq!(uids(&t, &s[0]), vec![("b", 0), ("a", 0), ("c", 0)]);
-    }
-
-    #[test]
-    fn undated_tasks_sort_after_dated_then_by_title() {
-        let t = vec![
-            task("zeta", None),
-            task("alpha", None),
-            task("dated", date(30)),
-        ];
-        let s = list_sections(&t, "l", false, &[]);
-        assert_eq!(
-            uids(&t, &s[0]),
-            vec![("dated", 0), ("alpha", 0), ("zeta", 0)]
-        );
-    }
-
-    #[test]
-    fn a_collapsed_parent_hides_its_subtasks() {
-        let mut p = task("p", None);
-        p.collapsed = true;
-        let mut c = task("c", None);
-        c.parent = Some("p".into());
-        let mut g = task("g", None);
-        g.parent = Some("c".into());
-        let t = vec![p, c, g];
-        assert_eq!(
-            uids(&t, &list_sections(&t, "l", false, &[])[0]),
-            vec![("p", 0)]
-        );
-    }
-
-    #[test]
-    fn nesting_goes_deeper_than_one_level() {
-        let mut c = task("c", None);
-        c.parent = Some("p".into());
-        let mut g = task("g", None);
-        g.parent = Some("c".into());
-        let t = vec![g, c, task("p", None)];
-        assert_eq!(
-            uids(&t, &list_sections(&t, "l", false, &[])[0]),
-            vec![("p", 0), ("c", 1), ("g", 2)]
-        );
-    }
-
-    #[test]
-    fn a_parent_loop_still_shows_every_task_once() {
-        let mut a = task("a", None);
-        a.parent = Some("b".into());
-        let mut b = task("b", None);
-        b.parent = Some("a".into());
-        let mut me = task("me", None);
-        me.parent = Some("me".into());
-        let t = vec![a, b, me];
-        let s = list_sections(&t, "l", false, &[]);
-        let mut got: Vec<_> = s[0].rows.iter().map(|r| t[r.index].uid.clone()).collect();
-        got.sort();
-        assert_eq!(got, vec!["a", "b", "me"]);
-    }
-
-    #[test]
-    fn progress_and_counts_per_list() {
-        let mut c1 = task("c1", None);
-        c1.parent = Some("p".into());
-        c1.done = true;
-        let mut c2 = task("c2", None);
-        c2.parent = Some("p".into());
-        let t = vec![task("p", None), c1, c2];
-        assert_eq!(subtask_progress(&t, "p"), (1, 2));
-        assert_eq!(subtask_progress(&t, "c1"), (0, 0));
-        assert_eq!(subtasks(&t), HashMap::from([("p", (1, 2))]));
-        assert_eq!(open_count(&t, "l"), 2);
-        assert_eq!(open_count(&t, "x"), 0);
     }
 }

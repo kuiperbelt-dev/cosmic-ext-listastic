@@ -159,42 +159,6 @@ mod tests {
             .unwrap()
     }
 
-    fn words(a: &[&str]) -> Vec<String> {
-        a.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn arguments_come_in_list_and_uid_pairs() {
-        assert_eq!(
-            requested(&words(&["l1", "a", "l2", "b", "l1", "a"])),
-            Some(vec![("l1".into(), "a".into()), ("l2".into(), "b".into())])
-        );
-        assert_eq!(requested(&words(&[])), None);
-        assert_eq!(requested(&words(&["l1"])), None);
-        assert_eq!(requested(&words(&["l1", "a", "l2"])), None);
-    }
-
-    #[test]
-    fn a_reminder_is_picked_by_both_its_list_and_its_uid() {
-        let t = |list: &str, uid: &str| {
-            let mut t = Task::new(uid);
-            t.list = list.into();
-            t.uid = uid.into();
-            t
-        };
-        let tasks = [t("l1", "a"), t("l2", "a"), t("l1", "b")];
-        let wanted = [
-            ("l1".to_string(), "b".to_string()),
-            ("l2".to_string(), "a".to_string()),
-            ("l2".to_string(), "b".to_string()),
-        ];
-        let got: Vec<_> = pick(&tasks, &wanted)
-            .iter()
-            .map(|t| (t.list.as_str(), t.uid.as_str()))
-            .collect();
-        assert_eq!(got, [("l1", "b"), ("l2", "a")]);
-    }
-
     #[test]
     fn finishing_completes_the_reminder_as_it_is_now() {
         use crate::model::Due;
@@ -255,35 +219,5 @@ mod tests {
         assert_eq!(until(Snooze::Tomorrow), Some(unix + 90_000));
         assert_eq!(until(Snooze::At(at(21, 8, 30))), Some(unix + 1800));
         assert_eq!(until(Snooze::At(at(21, 7, 0))), None);
-    }
-
-    #[test]
-    fn this_evening_is_not_offered_once_it_has_passed() {
-        assert!(Snooze::Evening.offered(at(21, 17, 59)));
-        assert!(!Snooze::Evening.offered(at(21, 18, 0)));
-        assert!(Snooze::Tomorrow.offered(at(21, 23, 0)));
-        assert!(Snooze::TenMinutes.offered(at(21, 23, 0)));
-    }
-
-    #[test]
-    fn unreadable_text_and_a_past_time_are_told_apart() {
-        let now = at(21, 8, 0);
-        assert_eq!(read_pick("  ", now), Picked::Nothing);
-        assert_eq!(read_pick("soonish", now), Picked::Unreadable);
-        assert_eq!(read_pick("3pm !!!", now), Picked::Unreadable);
-        assert_eq!(read_pick("today 7am", now), Picked::Past);
-        assert_eq!(read_pick("3pm", now), Picked::At(at(21, 15, 0)));
-    }
-
-    #[test]
-    fn a_picked_time_is_a_time_and_nothing_else() {
-        let now = at(21, 8, 0);
-        assert_eq!(picked_time("3pm", now), Some(at(21, 15, 0)));
-        assert_eq!(picked_time("tomorrow 9:30am", now), Some(at(22, 9, 30)));
-        assert_eq!(picked_time("dec 24", now), Some(at(24, 9, 0)));
-        assert_eq!(picked_time("in 2 hours", now), Some(at(21, 10, 0)));
-        for bad in ["", "soon", "lunch 3pm", "3pm !!", "today 7am"] {
-            assert_eq!(picked_time(bad, now), None, "{bad:?}");
-        }
     }
 }

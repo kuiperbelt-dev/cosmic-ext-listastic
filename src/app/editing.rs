@@ -26,6 +26,8 @@ pub struct Drag {
     over: Option<String>,
     /// The sidebar list under the pointer; releasing there moves the reminder to it.
     pub list: Option<String>,
+    /// The reminders that changed places on the way, as they were.
+    before: Vec<Reminder>,
 }
 
 impl Drag {
@@ -35,6 +37,7 @@ impl Drag {
             moved: false,
             over: None,
             list: None,
+            before: Vec::new(),
         }
     }
 }
@@ -407,7 +410,7 @@ impl App {
             }
             Some(Command::Undo) => self.undo(None),
             Some(Command::Redo) => self.redo(),
-            Some(Command::Copy) => return self.copy_selected(),
+            Some(Command::Copy) => return self.scrap_message(crate::scrap::Msg::CopySelected),
             Some(Command::Delete) => self.delete_selected(),
             Some(Command::EditTitle) => {
                 if let Some(uid) = self.selected.clone() {
@@ -480,6 +483,7 @@ impl App {
         if let Some(d) = self.drag.as_mut() {
             d.moved = true;
         }
+        self.keep_places(&changed);
         self.apply(changed);
     }
 
@@ -529,7 +533,38 @@ impl App {
             d.moved = true;
             d.over = None;
         }
+        self.keep_places(&changed);
         self.apply(changed);
+    }
+
+    /// Remembers where the reminders of `changed` were when the drag began.
+    fn keep_places(&mut self, changed: &[Reminder]) {
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        for c in changed {
+            if !drag.before.iter().any(|b| b.uid == c.uid) {
+                let old = self.tasks.iter().find(|t| t.uid == c.uid);
+                drag.before.extend(old.cloned());
+            }
+        }
+    }
+
+    /// The dragged reminder is on its way to another program: here everything is where it was.
+    pub fn drag_left(&mut self) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        let back = drag
+            .before
+            .into_iter()
+            .filter_map(|old| {
+                let mut t = self.task(&old.uid)?.clone();
+                (t.order, t.section, t.parent) = (old.order, old.section, old.parent);
+                Some(t)
+            })
+            .collect();
+        self.apply(back);
     }
 
     /// The sidebar list a dragged reminder would be dropped into: one that is not its own and can be changed.

@@ -10,9 +10,10 @@
 //! The window does not wait for the lists: each is filled in as it answers, and until then holds what `copy`
 //! kept of it.
 
+use cosmic_ext_log::{debug, error, info, warning};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
 
 use chrono::Local;
@@ -42,7 +43,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 const EXISTS: &str = "e_2dcal_2dclient_2derror_2dquark.Code4";
 
 fn error(what: &str, e: eds_calendar::Error) -> StoreError {
-    crate::app::log(&format!("{what} failed: {e}"));
+    debug!("eds-call-failed", "{what} failed: {e}");
     match e.0.as_str() {
         TASK_CHANGED => return StoreError(CHANGED.into()),
         TASK_GONE => return StoreError(GONE.into()),
@@ -183,12 +184,22 @@ impl Mirror {
         for (uid, r) in read {
             let r = match r {
                 Ok(r) => {
-                    changed |= self.failed.remove(&uid);
+                    if self.failed.remove(&uid) {
+                        changed = true;
+                        if self.failed.is_empty() {
+                            info!("read-recovered", "All task lists are read again");
+                        }
+                    }
                     r
                 }
                 Err(e) => {
-                    crate::app::log(&format!("a task list could not be read: {e}"));
-                    changed |= self.failed.insert(uid);
+                    let first = self.failed.is_empty();
+                    if self.failed.insert(uid) {
+                        changed = true;
+                        if first {
+                            warning!("read-failed", "A task list could not be read: {e}");
+                        }
+                    }
                     continue;
                 }
             };
@@ -210,8 +221,14 @@ impl Mirror {
                 changed = true;
             }
         }
+        static TOLD: Once = Once::new();
         if bad > 0 {
-            crate::app::log(&format!("{bad} tasks could not be read and are left alone"));
+            TOLD.call_once(|| {
+                warning!(
+                    "task-unreadable",
+                    "{bad} tasks could not be read and are left alone"
+                );
+            });
         }
         changed
     }
@@ -222,7 +239,14 @@ impl Mirror {
             .extras
             .follow_in(&self.extras_path, list, tasks, &Local)
         {
-            crate::app::log(&format!("the local fields could not be saved: {e}"));
+            static TOLD: Once = Once::new();
+            TOLD.call_once(|| {
+                error!(
+                    "save-failed",
+                    "The fields kept here could not be saved: {:?}",
+                    e.kind()
+                );
+            });
         }
         tasks.sort_by(|a, b| a.uid.cmp(&b.uid));
     }
@@ -263,7 +287,11 @@ impl Mirror {
                 Ok(())
             }
             Err(e) => {
-                crate::app::log(&format!("the local fields could not be saved: {e}"));
+                error!(
+                    "save-failed",
+                    "The fields kept here could not be saved: {:?}",
+                    e.kind()
+                );
                 Err(StoreError("the local fields could not be saved".into()))
             }
         }
@@ -273,7 +301,11 @@ impl Mirror {
     fn reload_extras(&mut self) -> bool {
         match Extras::load(&self.extras_path) {
             Ok(all) => self.extras = all,
-            Err(e) => crate::app::log(&format!("the local fields could not be read: {e}")),
+            Err(e) => warning!(
+                "kept-unreadable",
+                "The fields kept here could not be read: {:?}",
+                e.kind()
+            ),
         }
         self.rebuild_lists()
     }
@@ -456,11 +488,12 @@ impl EdsStore {
         let (client, mut mirror) = connect(bus, extras_path, None)?;
         let read = eds_calendar::read_all_tasks(&client, &mirror.sources);
         mirror.set_tasks(read);
-        crate::app::log(&format!(
+        debug!(
+            "eds-read",
             "eds: {} task lists, {} tasks",
             mirror.lists.len(),
             mirror.tasks.values().map(Vec::len).sum::<usize>()
-        ));
+        );
         EdsStore::watch(bus, client, mirror, false, None)
     }
 
@@ -473,7 +506,7 @@ impl EdsStore {
         copy_dir: Option<PathBuf>,
     ) -> Result<EdsStore> {
         let (client, mirror) = connect(bus, extras_path, kept)?;
-        crate::app::log(&format!("eds: {} task lists to read", mirror.lists.len()));
+        debug!("eds-read", "eds: {} task lists to read", mirror.lists.len());
         EdsStore::watch(bus, client, mirror, true, copy_dir)
     }
 
@@ -489,7 +522,7 @@ impl EdsStore {
         let shared = Arc::new(Mutex::new(mirror));
         let handle = eds_calendar::start(Config {
             bus_address: bus.map(str::to_string),
-            log: Arc::new(|l| say!("{l}")),
+            log: Arc::new(crate::app::library_line),
             answer_each: true,
             call_timeout: READ_TIMEOUT,
         });
@@ -683,7 +716,7 @@ impl Bridge {
                     c
                 }
                 Reply::Sources(Err(e)) => {
-                    crate::app::log(&format!("the sources could not be read: {e}"));
+                    debug!("sources-failed", "the sources could not be read: {e}");
                     false
                 }
                 Reply::Tasks(read) => {
@@ -716,7 +749,7 @@ impl Bridge {
             };
             if moved {
                 let n: usize = lock(&self.shared).tasks.values().map(Vec::len).sum();
-                crate::app::log(&format!("eds: the lists changed, {n} tasks"));
+                debug!("eds-changed", "eds: the lists changed, {n} tasks");
                 let _ = self.changed.try_send(());
             }
         }

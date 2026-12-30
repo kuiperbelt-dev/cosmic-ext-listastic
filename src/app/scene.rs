@@ -113,7 +113,7 @@ impl App {
                     self.set_selected(Some(uid));
                 }
             }
-            other => log(&format!("unknown scene {other}")),
+            _ => cosmic_ext_log::debug!("unknown-scene", "unknown scene"),
         }
         Task::none()
     }

@@ -48,7 +48,7 @@ impl App {
     }
 
     /// Follows a reminder to the UID its server gave it, so it stays selected and its text stays its own.
-    fn rename(&mut self, r: &reminders_core::Renamed) {
+    pub(super) fn rename(&mut self, r: &reminders_core::Renamed) {
         let here = self
             .tasks
             .iter()
@@ -76,7 +76,7 @@ impl App {
     pub(super) fn stored(&mut self, done: Done) -> Task<Message> {
         let mut task = Task::none();
         if let Err(e) = &done.result {
-            log(&format!("a store write failed: {e}"));
+            cosmic_ext_log::error!("write-failed", "A change was not saved: {e}");
             if !matches!(done.what, What::Migrate | What::Add) {
                 task = self.toast(writes::failed_text(done.what, e));
             }
@@ -115,6 +115,7 @@ impl App {
         }
         if done.what == What::Add {
             task = self.added_answer(done.job, done.result.as_ref().err().map(String::as_str));
+            self.scrap_stored(done.job, &done.result);
         }
         let current = self.worker.is_last(&done);
         match done.snapshot {

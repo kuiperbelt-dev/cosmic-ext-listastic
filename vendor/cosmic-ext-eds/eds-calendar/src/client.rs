@@ -13,6 +13,7 @@ use zbus::blocking::{Connection, Proxy, connection};
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
+use crate::attach;
 use crate::check::Check;
 use crate::held::etag;
 use crate::ical::{self, Event, Reply};
@@ -35,6 +36,39 @@ const CAL_FACTORY: (&str, &str, &str) = (
 );
 const CAL_IFACE: &str = "org.gnome.evolution.dataserver.Calendar";
 
+/// How long a list that says it is read-only gets to say otherwise: EDS says so of every one from a server until it
+/// has connected to it.
+const SETTLES: Duration = Duration::from_secs(2);
+
+/// Whether a list can be written to, or can be within `time`.
+fn writable_within(list: &Proxy<'_>, time: Duration) -> bool {
+    let began = std::time::Instant::now();
+    loop {
+        if list.get_property::<bool>("Writable").unwrap_or(true) {
+            return true;
+        }
+        if began.elapsed() >= time {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Whether the list just read can be written to. One that stays read-only is waited for once, not at every reading.
+fn seen_writable(list: &Proxy<'_>, uid: &str) -> bool {
+    static READ_ONLY: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    let known = |f: &mut dyn FnMut(&mut HashSet<String>) -> bool| {
+        let mut held = READ_ONLY.lock().unwrap_or_else(|e| e.into_inner());
+        f(held.get_or_insert_default())
+    };
+    let waited = known(&mut |set| set.contains(uid));
+    let writable = writable_within(list, if waited { Duration::ZERO } else { SETTLES / 2 });
+    if !writable {
+        known(&mut |set| set.insert(uid.to_string()));
+    }
+    writable
+}
+
 type Objects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
 
 /// Why a read failed: a D-Bus error name or a short word. Never EDS's own text, which can name an event.
@@ -54,6 +88,11 @@ impl Error {
     pub fn not_installed(&self) -> bool {
         self.0.ends_with("DBus.Error.ServiceUnknown")
     }
+
+    /// The error with the step of a write that failed.
+    pub(crate) fn of(self, step: &str) -> Error {
+        Error(format!("{step}: {}", self.0))
+    }
 }
 pub(crate) fn code(e: zbus::Error) -> Error {
     Error(match e {
@@ -65,11 +104,6 @@ pub(crate) fn code(e: zbus::Error) -> Error {
         zbus::Error::Failure(_) => "failure".into(),
         _ => "dbus".into(),
     })
-}
-
-/// An error code that says which step of a write failed.
-pub(crate) fn step(what: &str, e: zbus::Error) -> Error {
-    Error(format!("{what}: {}", code(e)))
 }
 
 /// One calendar's events for a time range.
@@ -222,6 +256,7 @@ impl Client {
             .map_err(code)?;
         let cal = proxy_owned(&self.conn, name, path, CAL_IFACE)?;
         cal.call_method("Open", &()).map_err(code)?;
+        attach::opened(&cal);
         Ok(cal)
     }
 
@@ -273,7 +308,7 @@ impl Client {
         f: impl FnOnce(&Proxy<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
         self.with_task_list(source, |list| {
-            if !list.get_property::<bool>("Writable").unwrap_or(true) {
+            if !writable_within(list, SETTLES) {
                 return Err(Error("read-only".into()));
             }
             f(list)
@@ -294,7 +329,7 @@ impl Client {
                     })
                 })
                 .collect();
-            let writable = list.get_property::<bool>("Writable").unwrap_or(true);
+            let writable = seen_writable(list, &source.uid);
             Ok(TaskRead {
                 todos,
                 writable,
@@ -309,10 +344,7 @@ impl Client {
         let uid = todo::uid_of(ics).ok_or_else(|| Error("no-uid".into()))?;
         let text = todo::component_of(ics).ok_or_else(|| Error("no-component".into()))?;
         self.with_writable_task_list(source, |list| {
-            let given: Vec<String> = list
-                .call("CreateObjects", &(vec![text], 0u32))
-                .map_err(code)?;
-            Ok(todo::stored_uid(uid, given))
+            Ok(todo::stored_uid(uid, attach::create(list, text)?))
         })
     }
 
@@ -321,22 +353,13 @@ impl Client {
     pub fn modify_task(&self, source: &Source, ics: &str) -> Result<(), Error> {
         let text = todo::component_of(ics).ok_or_else(|| Error("no-component".into()))?;
         self.with_writable_task_list(source, |list| {
-            list.call_method("ModifyObjects", &(vec![text], "all", 0u32))
-                .map_err(|e| step("modify", e))?;
-            Ok(())
+            attach::modify(list, &text, "all", 0).map_err(|e| e.of("modify"))
         })
     }
 
     /// Removes the task with `uid`, whatever it says by now; see [`Client::remove_task_if`].
     pub fn remove_task(&self, source: &Source, uid: &str) -> Result<(), Error> {
-        self.with_writable_task_list(source, |list| {
-            list.call_method(
-                "RemoveObjects",
-                &(vec![(uid.to_string(), String::new())], "all", 0u32),
-            )
-            .map_err(code)?;
-            Ok(())
-        })
+        self.with_writable_task_list(source, |list| attach::remove(list, uid, "", "all", 0))
     }
 
     /// Like `with_calendar`, but fails with `read-only` for a calendar EDS says cannot be changed.
@@ -346,7 +369,7 @@ impl Client {
         f: impl FnOnce(&Proxy<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
         self.with_calendar(source, |cal| {
-            if !cal.get_property::<bool>("Writable").unwrap_or(true) {
+            if !writable_within(cal, SETTLES) {
                 return Err(Error("read-only".into()));
             }
             f(cal)
@@ -366,9 +389,7 @@ impl Client {
     /// a [`Draft`] does not carry, such as alarms.
     pub fn create_event_text(&self, source: &Source, component: &str) -> Result<(), Error> {
         self.with_writable_calendar(source, |cal| {
-            let uids: Vec<String> = cal
-                .call("CreateObjects", &(vec![component.to_string()], 0u32))
-                .map_err(code)?;
+            let uids = attach::create(cal, component.to_string())?;
             // EDS has read it from a server that did not say it stored what it was sent.
             let held = uids.first().map(|uid| stored_components(cal, uid));
             let Some(Ok(held)) = held else {
@@ -509,7 +530,7 @@ impl Client {
         );
         let objects: Result<Vec<String>, Error> =
             cal.call("GetObjectList", &(query,)).map_err(code);
-        let writable = cal.get_property::<bool>("Writable").unwrap_or(true);
+        let writable = seen_writable(&cal, &source.uid);
         let address = cal
             .get_property::<String>("CalEmailAddress")
             .unwrap_or_default();

@@ -150,15 +150,17 @@ fn due_row<'a>(app: &'a App, t: &'a Task, field: DueField) -> Element<'a, Messag
 fn date_picker<'a>(app: &'a App, t: &'a Task, cursor: NaiveDate) -> Element<'a, Message> {
     let sp = theme::spacing();
     let preset = |label: String, p: DatePreset| -> Element<'a, Message> {
-        button::text(label)
-            .padding([sp.space_xxxs, sp.space_xxs])
+        button::standard(label)
             .on_press(Message::DatePreset(p))
             .into()
     };
-    let presets = row::with_capacity(3)
-        .push(preset(fl!("preset-today"), DatePreset::Today))
-        .push(preset(fl!("preset-tomorrow"), DatePreset::Tomorrow))
-        .push(preset(fl!("preset-next-week"), DatePreset::NextWeek));
+    // Stock buttons, going to a second line where the three do not fit over the month.
+    let presets = widget::flex_row(vec![
+        preset(fl!("preset-today"), DatePreset::Today),
+        preset(fl!("preset-tomorrow"), DatePreset::Tomorrow),
+        preset(fl!("preset-next-week"), DatePreset::NextWeek),
+    ])
+    .spacing(sp.space_xxs);
     let month = mini_month::Month {
         shown: cursor,
         week_start: Weekday::Sun,
@@ -347,14 +349,18 @@ pub(super) fn detail<'a>(app: &'a App, t: &'a Task, narrow: bool) -> Element<'a,
                         .on_press(Message::Check(k.uid.clone())),
                 )
                 .push(
-                    button::custom(if k.done {
-                        one_line(text::body(k.title.clone()).class(theme::Text::Custom(muted)))
-                    } else {
-                        one_line(text::body(k.title.clone()))
-                    })
+                    button::custom(
+                        container(if k.done {
+                            one_line(text::body(k.title.clone()).class(theme::Text::Custom(muted)))
+                        } else {
+                            one_line(text::body(k.title.clone()))
+                        })
+                        .center_y(Length::Fill),
+                    )
                     .padding(0)
                     .class(theme::Button::Text)
                     .width(Length::Fill)
+                    .height(Length::Fixed(sp.space_l.into()))
                     .on_press(Message::Select(k.uid.clone())),
                 ),
         );

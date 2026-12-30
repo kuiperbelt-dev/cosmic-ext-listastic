@@ -594,7 +594,7 @@ const FORMAT: &str = "%Y%m%dT%H%M%S";
 
 /// `due`, a time in `here`, as the task's own zone writes it. A time that still equals what was read keeps
 /// its text; a changed time is converted.
-pub(crate) fn written_due<Z: TimeZone>(t: &Task, due: Due, here: &Z) -> Due {
+pub fn written_due<Z: TimeZone>(t: &Task, due: Due, here: &Z) -> Due {
     let (Due::DateTime(local), Some(zone)) = (due, &t.due_zone) else {
         return due;
     };

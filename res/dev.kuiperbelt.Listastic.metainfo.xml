@@ -6,7 +6,7 @@
   <project_license>GPL-3.0-or-later</project_license>
 
   <name>Listastic</name>
-  <summary>Reminders and to-do app for the COSMIC™ desktop</summary>
+  <summary>To-do lists and reminders that sync with Google, Microsoft and Nextcloud</summary>
 
   <developer id="io.github.prestonbrown">
     <name>Preston Brown</name>
@@ -66,6 +66,15 @@
   </provides>
 
   <releases>
+    <release version="0.2.0" date="2026-12-30">
+      <description>
+        <ul>
+          <li>Security: changing a reminder in a shared list could send a file of your computer to the server (CVE-2026-110777 in Evolution Data Server). Listastic leaves such attachments out</li>
+          <li>Copy a reminder or drag it into a Jotmark note: it becomes a live card you can check off there</li>
+          <li>Buttons and spacing follow the density set in COSMIC</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.3" date="2026-12-28">
       <description>
         <ul>

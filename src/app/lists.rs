@@ -7,7 +7,7 @@ use reminders_core::colors::PALETTE;
 use reminders_core::{Task as Reminder, TaskList};
 use std::time::Duration;
 
-use super::{App, Message, log};
+use super::{App, Message};
 use crate::fl;
 use crate::worker::{Output, What, forget, keep_dates, trash_failed};
 
@@ -195,10 +195,11 @@ impl App {
         let Some(ids) = self.keep_deleted(&tasks) else {
             return Task::none();
         };
-        log(&format!(
+        cosmic_ext_log::debug!(
+            "list-deleted",
             "a list with {} reminders was deleted",
             tasks.len()
-        ));
+        );
         self.lists.retain(|l| l.id != id);
         self.tasks.retain(|t| t.list != id);
         self.fix_nav();

@@ -186,6 +186,12 @@ pub trait TaskStore {
     }
     /// Deletes the task. Such a store fails with [`CHANGED`] when it is not as `task` says any more.
     fn delete(&mut self, task: &Task) -> Result<()>;
+    /// The single dates of a repeating task that were changed by themselves and would go with it when deleted.
+    fn dates_of(&mut self, _task: &Task) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+    /// Hands back the dates [`TaskStore::dates_of`] gave, for the [`TaskStore::undo`] of that task's delete.
+    fn bring_dates(&mut self, _uid: &str, _dates: &[String]) {}
     /// Moves a task to the list in `moved.list`: `old` is the task in its list now. Nothing happens when the
     /// list it is in does not allow changes. When it cannot be taken out of its list and is still there, the
     /// copy is taken back, so it is not left in both.
@@ -458,9 +464,24 @@ fn write_atomic(path: &Path, text: &str) -> Result<()> {
 
 /// Replaces a file whole: after a crash or a power cut it holds the old text or the new one.
 pub(crate) fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
+    replace_with(path, text, 0o666)
+}
+
+/// Like [`replace_file`], for a file only its owner may read.
+pub(crate) fn replace_private(path: &Path, text: &str) -> std::io::Result<()> {
+    replace_with(path, text, 0o600)
+}
+
+fn replace_with(path: &Path, text: &str, mode: u32) -> std::io::Result<()> {
     use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
     let tmp = path.with_extension("tmp");
-    let mut f = fs::File::create(&tmp)?;
+    let mut f = fs::File::options()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .mode(mode)
+        .open(&tmp)?;
     f.write_all(text.as_bytes())?;
     f.sync_data()?;
     fs::rename(&tmp, path)
@@ -541,7 +562,13 @@ impl TaskStore for FileStore {
                     t.list = list.to_string();
                     out.push(t);
                 }
-                None => say!("{} a task file could not be read", crate::clock()),
+                // The folder is read again after every change.
+                None => {
+                    static TOLD: std::sync::Once = std::sync::Once::new();
+                    TOLD.call_once(|| {
+                        crate::trouble("task-unreadable", "A task file could not be read");
+                    });
+                }
             }
         }
         out.sort_by(|a, b| (a.created, &a.uid).cmp(&(b.created, &b.uid)));
@@ -679,19 +706,6 @@ mod tests {
     }
 
     #[test]
-    fn saving_again_replaces_instead_of_adding() {
-        let (_d, mut s) = temp_store();
-        let l = s.create_list("Home", None).unwrap();
-        let mut t = task_in(&l, "a");
-        s.save(&t).unwrap();
-        t.title = "b".into();
-        s.save(&t).unwrap();
-        let got = s.tasks(&l).unwrap();
-        assert_eq!(got.len(), 1);
-        assert_eq!(got[0].title, "b");
-    }
-
-    #[test]
     fn unknown_properties_in_a_file_survive_a_save() {
         let (d, mut s) = temp_store();
         let l = s.create_list("Home", None).unwrap();
@@ -718,197 +732,5 @@ mod tests {
         s.save(&task_in(&l, "ok")).unwrap();
         assert_eq!(s.tasks(&l).unwrap().len(), 1);
         assert_eq!(fs::read_to_string(&bad).unwrap(), "not a calendar");
-    }
-
-    #[test]
-    fn lists_have_names_colors_and_unique_ids() {
-        let (_d, mut s) = temp_store();
-        let a = s.create_list("Home", Some("#ff8800")).unwrap();
-        let b = s.create_list("home", None).unwrap();
-        assert_ne!(a, b);
-        s.rename_list(&b, "Garden  shed").unwrap();
-        s.set_list_color(&b, Some("#00ff00")).unwrap();
-        let ls = s.lists();
-        assert_eq!(ls.len(), 2);
-        let g = ls.iter().find(|l| l.id == b).unwrap();
-        assert_eq!(g.name, "Garden shed");
-        assert_eq!(g.color.as_deref(), Some("#00ff00"));
-        let h = ls.iter().find(|l| l.id == a).unwrap();
-        assert_eq!(
-            (h.name.as_str(), h.color.as_deref()),
-            ("Home", Some("#ff8800"))
-        );
-        s.set_list_color(&b, None).unwrap();
-        assert_eq!(s.lists().iter().find(|l| l.id == b).unwrap().color, None);
-    }
-
-    #[test]
-    fn section_order_is_kept_through_renames_and_reopening() {
-        let (d, mut s) = temp_store();
-        let l = s.create_list("Home", Some("#ff8800")).unwrap();
-        let names: Vec<String> = ["Kitchen", " Attic ", "Kitchen", ""]
-            .map(String::from)
-            .to_vec();
-        s.set_list_sections(&l, &names).unwrap();
-        s.rename_list(&l, "House").unwrap();
-        s.set_list_color(&l, None).unwrap();
-        let again = FileStore::open(&d.path().join("lists")).unwrap();
-        let got = again.lists();
-        assert_eq!(got[0].sections, ["Kitchen", "Attic"]);
-        assert_eq!(got[0].name, "House");
-    }
-
-    #[test]
-    fn memory_store_keeps_section_order() {
-        let mut s = MemoryStore::new();
-        let l = s.create_list("Home", None).unwrap();
-        s.set_list_sections(&l, &["B".to_string(), "A".to_string()])
-            .unwrap();
-        assert_eq!(s.lists()[0].sections, ["B", "A"]);
-        assert!(s.set_list_sections("nope", &[]).is_err());
-    }
-
-    #[test]
-    fn deleting_a_list_removes_its_tasks() {
-        let (d, mut s) = temp_store();
-        let l = s.create_list("Home", None).unwrap();
-        s.save(&task_in(&l, "a")).unwrap();
-        s.delete_list(&l).unwrap();
-        assert!(s.lists().is_empty());
-        assert!(!d.path().join("lists").join(&l).exists());
-    }
-
-    #[test]
-    fn list_ids_cannot_leave_the_folder() {
-        let (_d, mut s) = temp_store();
-        assert!(s.tasks("../x").is_err());
-        assert!(s.tasks("").is_err());
-        assert!(s.save(&task_in("..", "x")).is_err());
-        assert!(s.delete_list("../..").is_err());
-    }
-
-    #[test]
-    fn a_task_with_an_odd_uid_gets_a_safe_file_name() {
-        assert_eq!(file_name_for("a/b\\c:d@x"), "a_b_c_d@x.ics");
-    }
-
-    #[test]
-    fn memory_store_behaves_like_the_file_store() {
-        let mut s = MemoryStore::new();
-        let l = s.add_list("Work", None, "Google", Caps::DATE_ONLY);
-        let mut t = task_in(&l, "a");
-        s.save(&t).unwrap();
-        t.title = "b".into();
-        s.save(&t).unwrap();
-        assert_eq!(s.tasks(&l).unwrap().len(), 1);
-        assert_eq!(s.all_tasks()[0].title, "b");
-        s.delete(&t).unwrap();
-        assert!(s.all_tasks().is_empty());
-        assert!(s.tasks("nope").is_err());
-    }
-
-    #[test]
-    fn a_move_leaves_a_task_in_a_read_only_list_alone() {
-        let mut s = MemoryStore::new();
-        let from = s.add_list("Shared", None, "CalDAV", Caps::FULL.read_only());
-        let to = s.add_list("Mine", None, "On this computer", Caps::FULL);
-        let old = task_in(&from, "a");
-        // The read-only list holds the task already; the store would refuse writes through `save`.
-        s.tasks.get_mut(&from).unwrap().push(old.clone());
-        let mut moved = old.clone();
-        moved.list = to.clone();
-        assert_eq!(
-            s.move_task(&moved, &old),
-            Err(StoreError("read-only".into()))
-        );
-        assert_eq!(s.tasks(&from).unwrap().len(), 1);
-        assert!(s.tasks(&to).unwrap().is_empty());
-    }
-
-    /// A store whose deletes fail.
-    struct Sticky(MemoryStore);
-
-    impl TaskStore for Sticky {
-        fn lists(&self) -> Vec<TaskList> {
-            self.0.lists()
-        }
-        fn tasks(&self, list: &str) -> Result<Vec<Task>> {
-            self.0.tasks(list)
-        }
-        fn save(&mut self, task: &Task) -> Result<()> {
-            self.0.save(task)
-        }
-        fn delete(&mut self, task: &Task) -> Result<()> {
-            if task.list == "list-1" {
-                return Err(StoreError("offline".into()));
-            }
-            self.0.delete(task)
-        }
-        fn create_list(&mut self, _: &str, _: Option<&str>) -> Result<ListId> {
-            unreachable!()
-        }
-        fn rename_list(&mut self, _: &str, _: &str) -> Result<()> {
-            unreachable!()
-        }
-        fn set_list_color(&mut self, _: &str, _: Option<&str>) -> Result<()> {
-            unreachable!()
-        }
-        fn delete_list(&mut self, _: &str) -> Result<()> {
-            unreachable!()
-        }
-        fn set_list_sections(&mut self, _: &str, _: &[String]) -> Result<()> {
-            unreachable!()
-        }
-    }
-
-    #[test]
-    fn a_move_whose_removal_fails_leaves_the_task_where_it_was_only() {
-        let mut s = MemoryStore::new();
-        let from = s.add_list("A", None, "x", Caps::FULL);
-        let to = s.add_list("B", None, "x", Caps::FULL);
-        let old = task_in(&from, "a");
-        s.save(&old).unwrap();
-        let mut s = Sticky(s);
-        let mut moved = old.clone();
-        moved.list = to.clone();
-        assert_eq!(s.move_task(&moved, &old), Err(StoreError("offline".into())));
-        assert_eq!(s.tasks(&from).unwrap().len(), 1);
-        assert!(s.tasks(&to).unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_move_between_writable_lists_takes_the_task_along() {
-        let mut s = MemoryStore::new();
-        let from = s.add_list("A", None, "x", Caps::FULL);
-        let to = s.add_list("B", None, "x", Caps::FULL);
-        let old = task_in(&from, "a");
-        s.save(&old).unwrap();
-        let mut moved = old.clone();
-        moved.list = to.clone();
-        s.move_task(&moved, &old).unwrap();
-        assert!(s.tasks(&from).unwrap().is_empty());
-        assert_eq!(s.tasks(&to).unwrap()[0].uid, old.uid);
-    }
-
-    #[test]
-    fn what_a_list_cannot_keep() {
-        use crate::repeat::{Freq, Repeat};
-        let mut t = Task::new("x");
-        assert!(Caps::DATE_ONLY.cannot_keep(&t).is_empty());
-        t.due = Some(Due::Date(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()));
-        assert!(Caps::DATE_ONLY.cannot_keep(&t).is_empty());
-        t.due = Some(Due::DateTime(
-            NaiveDate::from_ymd_opt(2026, 1, 1)
-                .unwrap()
-                .and_hms_opt(9, 0, 0)
-                .unwrap(),
-        ));
-        t.repeat = Some(Repeat::every(Freq::Daily, 1));
-        t.priority = Priority::High;
-        assert_eq!(
-            Caps::DATE_ONLY.cannot_keep(&t),
-            vec!["time", "repeat", "priority"]
-        );
-        assert!(Caps::FULL.cannot_keep(&t).is_empty());
     }
 }

@@ -20,7 +20,7 @@ use crate::half::Halves;
 use crate::ical::Event;
 use crate::inbox::{Inbox, error_replies};
 use crate::lanes::{Lane, Lanes, Read};
-use crate::log::{Log, LogSink, discard};
+use crate::log::{Failing, Log, LogSink, discard};
 use crate::lost::{Lost, Preview, lost};
 use crate::pending::{Checks, Shown};
 use crate::series::{Failed, Saved};
@@ -282,6 +282,9 @@ fn run(config: Config, rx: async_channel::Receiver<Request>, tx: async_channel::
     // close must not end one a read is using.
     let mut reader: Option<Arc<Client>> = None;
     let lanes = Lanes::default();
+    let (bus_failing, sources_failing) = (Failing::default(), Failing::default());
+    let events_failing = Arc::new(Failing::default());
+    let tasks_failing = Arc::new(Failing::default());
     let mut watchers: HashMap<String, Watcher> = HashMap::new();
     let mut registry: Option<Watcher> = None;
     let mut checks = Checks::default();
@@ -329,9 +332,10 @@ fn run(config: Config, rx: async_channel::Receiver<Request>, tx: async_channel::
                 Ok((c, r)) => {
                     client = Some(c);
                     reader = Some(Arc::new(r));
+                    note_bus(&bus_failing, &log, None);
                 }
                 Err(e) => {
-                    log.line(&format!("no bus: {e}"));
+                    note_bus(&bus_failing, &log, Some(&e.0));
                     for (id, _) in inbox.writes.drain(..) {
                         let _ = tx.send_blocking(Reply::Written {
                             id,
@@ -380,11 +384,15 @@ fn run(config: Config, rx: async_channel::Receiver<Request>, tx: async_channel::
                 halves.keep(&source, half);
             }
             match &result {
-                Ok(()) => log.line(&format!("write {id}: ok, {} ms", t.elapsed().as_millis())),
+                Ok(()) => {
+                    let ms = t.elapsed().as_millis();
+                    log.debug("written", &format!("write {id}: ok, {ms} ms"));
+                }
                 Err(e) => {
                     let half = saved.as_ref().is_some_and(|s| s.is_half());
                     let half = if half { ", half written" } else { "" };
-                    log.line(&format!("write {id}: failed: {e}{half}"));
+                    let line = format!("A change was not saved (write {id}): {e}{half}");
+                    log.error("write-failed", &line);
                 }
             }
             let mut dropped = Vec::new();
@@ -418,21 +426,41 @@ fn run(config: Config, rx: async_channel::Receiver<Request>, tx: async_channel::
                 }
             });
             if let Err(e) = &result {
-                log.line(&format!("preview {id}: failed: {e}"));
+                let line = format!("preview {id}: failed: {e}");
+                log.warning("preview-failed", &line);
             }
             let _ = tx.send_blocking(Reply::Preview { id, result });
         }
         if sources {
             let t = Instant::now();
             let r = c.sources();
+            let note = |error: Option<&str>| {
+                sources_failing.note(
+                    &log,
+                    "",
+                    error,
+                    (
+                        "sources-failed",
+                        "The calendars and lists could not be listed",
+                    ),
+                    (
+                        "sources-recovered",
+                        "The calendars and lists are listed again",
+                    ),
+                );
+            };
             match &r {
-                Ok(list) => log.line(&format!(
-                    "sources: {} listed in {} ms",
-                    list.len(),
-                    t.elapsed().as_millis()
-                )),
+                Ok(list) => {
+                    let line = format!(
+                        "sources: {} listed in {} ms",
+                        list.len(),
+                        t.elapsed().as_millis()
+                    );
+                    log.debug("sources", &line);
+                    note(None);
+                }
                 Err(e) => {
-                    log.line(&format!("sources: failed: {e}"));
+                    note(Some(&e.0));
                     client = None;
                     reader = None;
                 }
@@ -459,7 +487,7 @@ fn run(config: Config, rx: async_channel::Receiver<Request>, tx: async_channel::
             for (lane, sources) in split(Kind::Calendar, sources, config.answer_each) {
                 let read = events_read(
                     (reader, &checks.shown),
-                    &log,
+                    (&log, &events_failing),
                     seq,
                     (from, to),
                     zone,
@@ -470,13 +498,24 @@ fn run(config: Config, rx: async_channel::Receiver<Request>, tx: async_channel::
         }
         if let Some(list) = tasks {
             for (lane, list) in split(Kind::TaskList, list, config.answer_each) {
-                lanes.read(lane, tasks_read(reader, &log, list), &tx);
+                let read = tasks_read(reader, (&log, &tasks_failing), list);
+                lanes.read(lane, read, &tx);
             }
         }
     }
     for w in watchers.values().chain(registry.as_ref()) {
         w.stop.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+}
+
+fn note_bus(failing: &Failing, log: &Log, error: Option<&str>) {
+    failing.note(
+        log,
+        "",
+        error,
+        ("bus-failed", "Evolution Data Server cannot be reached"),
+        ("bus-recovered", "Evolution Data Server is reachable again"),
+    );
 }
 
 /// The sources of one kind asked together, as the lanes that read them: one each when every source is answered
@@ -496,8 +535,13 @@ fn split(kind: Kind, sources: Vec<Source>, each: bool) -> Vec<(Lane, Vec<Source>
 /// Sends what was found out about a change that was answered already.
 fn say(reply: Reply, tx: &async_channel::Sender<Reply>, lanes: &Lanes, log: &Log) {
     if let Reply::Written { id, result, .. } = &reply {
-        let e = result.as_ref().map_or_else(|e| e.0.as_str(), |()| "ok");
-        log.line(&format!("write {id}: not on the server: {e}"));
+        match result {
+            Ok(()) => log.debug("write-checked", &format!("write {id}: on the server")),
+            Err(e) => {
+                let line = format!("A change is not on the server (write {id}): {e}");
+                log.error("write-failed", &line);
+            }
+        }
     }
     lanes.wrote();
     let _ = tx.send_blocking(reply);
@@ -506,9 +550,8 @@ fn say(reply: Reply, tx: &async_channel::Sender<Reply>, lanes: &Lanes, log: &Log
 /// Answers edits that are not written: the change they were made on failed.
 fn refuse(ids: Vec<u64>, tx: &async_channel::Sender<Reply>, log: &Log) {
     for id in ids {
-        log.line(&format!(
-            "write {id}: not written, the one before it failed"
-        ));
+        let line = format!("write {id}: not written, the one before it failed");
+        log.warning("write-skipped", &line);
         let _ = tx.send_blocking(Reply::Written {
             id,
             result: Err(Error(NOT_KEPT.into())),
@@ -519,13 +562,14 @@ fn refuse(ids: Vec<u64>, tx: &async_channel::Sender<Reply>, log: &Log) {
 
 fn events_read(
     (c, shown): (&Arc<Client>, &Shown),
-    log: &Log,
+    (log, failing): (&Log, &Arc<Failing>),
     seq: u64,
     (from, to): (DateTime<Utc>, DateTime<Utc>),
     zone: Tz,
     sources: Vec<Source>,
 ) -> Read {
     let (c, shown, log) = (c.clone(), shown.clone(), log.clone());
+    let failing = failing.clone();
     Box::new(move || {
         let t = Instant::now();
         let calendars = read_all(&c, &shown, &sources, zone, (from, to));
@@ -535,11 +579,21 @@ fn events_read(
             .filter_map(|(_, r)| r.as_ref().ok())
             .map(|r| r.events.len())
             .sum();
-        log.line(&format!(
+        let line = format!(
             "events: {count} from {} calendars, {failed} failed, {} ms",
             calendars.len(),
             t.elapsed().as_millis()
-        ));
+        );
+        log.debug("events-read", &line);
+        for (uid, read) in &calendars {
+            failing.note(
+                &log,
+                uid,
+                read.as_ref().err().map(|e| e.0.as_str()),
+                ("read-failed", "A calendar could not be read"),
+                ("read-recovered", "All calendars are read again"),
+            );
+        }
         Reply::Events(EventsReply {
             seq,
             from,
@@ -549,8 +603,8 @@ fn events_read(
     })
 }
 
-fn tasks_read(c: &Arc<Client>, log: &Log, list: Vec<Source>) -> Read {
-    let (c, log) = (c.clone(), log.clone());
+fn tasks_read(c: &Arc<Client>, (log, failing): (&Log, &Arc<Failing>), list: Vec<Source>) -> Read {
+    let (c, log, failing) = (c.clone(), log.clone(), failing.clone());
     Box::new(move || {
         let t = Instant::now();
         let lists = read_all_tasks(&c, &list);
@@ -560,11 +614,21 @@ fn tasks_read(c: &Arc<Client>, log: &Log, list: Vec<Source>) -> Read {
             .filter_map(|(_, r)| r.as_ref().ok())
             .map(|r| r.todos.len())
             .sum();
-        log.line(&format!(
+        let line = format!(
             "tasks: {count} from {} lists, {failed} failed, {} ms",
             lists.len(),
             t.elapsed().as_millis()
-        ));
+        );
+        log.debug("tasks-read", &line);
+        for (uid, read) in &lists {
+            failing.note(
+                &log,
+                uid,
+                read.as_ref().err().map(|e| e.0.as_str()),
+                ("read-failed", "A task list could not be read"),
+                ("read-recovered", "All task lists are read again"),
+            );
+        }
         Reply::Tasks(lists)
     })
 }

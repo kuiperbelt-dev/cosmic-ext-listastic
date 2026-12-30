@@ -1,6 +1,7 @@
 //! Who shows alerts, as the window knows it: the shared alert service, the choice in Settings and whether
 //! Evolution's notifier runs.
 
+use cosmic_ext_log::{debug, error};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -9,7 +10,7 @@ use chrono::NaiveDateTime;
 use cosmic::app::Task;
 use eds_calendar::alerts::{self, Alerter, Chosen, Files, Service, Status};
 
-use super::{App, Message, log};
+use super::{App, Message};
 use crate::fl;
 
 /// How long Evolution's notifier may take to appear on the bus.
@@ -77,7 +78,7 @@ impl Alerts {
         if let Some(files) = &self.files {
             let status = alerts::status(files, running);
             if self.status != Some(status) {
-                log(&format!("alerts: {status:?}, service {service:?}"));
+                debug!("alerts", "alerts: {status:?}, service {service:?}");
             }
             self.status = Some(status);
             self.alerter = files.alerter();
@@ -111,7 +112,7 @@ async fn evolution_running() -> bool {
 
 impl App {
     pub(super) fn alerts_started(&mut self, service: Service) -> Task<Message> {
-        log(&format!("alert service: {service:?}"));
+        debug!("alert-service", "alert service: {service:?}");
         cosmic::task::future(
             async move { Message::AlertsChecked(service, evolution_running().await) },
         )
@@ -200,11 +201,11 @@ impl App {
         }
         match chosen {
             Err(e) => {
-                log(&format!("alert choice not saved: {e:?}"));
+                error!("save-failed", "The choice of alerts was not saved: {e:?}");
                 self.deferred_toast(fl!("alerts-not-saved"));
             }
             Ok(Chosen::NotStarted { kept }) => {
-                log("Evolution's notifier did not start");
+                error!("notifier-failed", "Evolution's notifier did not start");
                 self.alerts.note = Some(match kept {
                     Alerter::Cosmic => fl!("alerts-not-started"),
                     Alerter::Evolution => fl!("alerts-not-started-off"),

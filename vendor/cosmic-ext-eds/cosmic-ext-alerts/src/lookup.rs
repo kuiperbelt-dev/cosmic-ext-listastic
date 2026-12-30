@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use crate::asker::{self, Asker};
 use crate::eds;
 use crate::ffi::*;
-use crate::log;
 use crate::reminder::{Identity, Reminder};
+use cosmic_ext_log::{debug, warning};
 
 /// How long a reminder that returns waits for its task. After that it is shown as EDS holds it.
 const SHOW_WITHIN: Duration = Duration::from_secs(5);
@@ -206,7 +206,11 @@ unsafe extern "C" fn answered_cb(client: *mut c_void, result: *mut c_void, data:
             g_error_free(err);
             Found::Gone
         } else {
-            log(&format!("a task not read: {}", eds::error_code(err)));
+            warning!(
+                "task-unreadable",
+                "A task could not be read: {}",
+                eds::error_code(err)
+            );
             Found::Unknown
         };
         (job, i, found)
@@ -269,9 +273,13 @@ fn finish_snooze(
     if !done {
         return;
     }
-    log(&format!(
-        "snoozed {n} that EDS had dropped, {gone} finished or changed, {unknown} not read"
-    ));
+    let line =
+        format!("snoozed {n} that EDS had dropped, {gone} finished or changed, {unknown} not read");
+    if unknown > 0 {
+        warning!("snooze-incomplete", "{line}");
+    } else {
+        debug!("snoozed", "{line}");
+    }
     if let Some(a) = asker {
         a.answer(unknown == 0);
     }
@@ -294,10 +302,11 @@ fn finish_show(reminders: impl Iterator<Item = (Reminder, Found)>) {
         }
     }
     if !stale.is_empty() {
-        log(&format!(
+        debug!(
+            "stale",
             "{} snoozed task(s) finished or changed: not shown",
             stale.len()
-        ));
+        );
         eds::forget(&stale);
     }
     eds::present(show, true);

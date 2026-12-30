@@ -1,7 +1,6 @@
 #![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
 
 #[macro_use]
-#[path = "../crates/reminders-core/src/say.rs"]
 mod say;
 
 use cosmic::iced::Size;
@@ -13,7 +12,35 @@ const USAGE: &str = "usage: cosmic-ext-listastic [--demo | --files] [--quick TEX
        cosmic-ext-listastic [--demo | --files] --show-due SOURCE UID [SOURCE UID]...
        cosmic-ext-listastic --version | --help";
 
+/// Names the program in the log. A version or help request, a command line task and the window of
+/// due reminders are brief.
+fn start_log() {
+    const BRIEF: [&str; 8] = [
+        "--version",
+        "-V",
+        "--help",
+        "-h",
+        "--add",
+        "--preview",
+        "--today",
+        "--done",
+    ];
+    let brief = std::env::args_os()
+        .skip(1)
+        .any(|a| a == "--show-due" || BRIEF.iter().any(|b| a == *b));
+    let start = if brief {
+        cosmic_ext_log::start_quietly
+    } else {
+        cosmic_ext_log::start
+    };
+    start("cosmic-ext-listastic", env!("CARGO_PKG_VERSION"));
+    reminders_core::on_trouble(|kind, text| {
+        cosmic_ext_log::line(cosmic_ext_log::Level::Warning, kind, format_args!("{text}"));
+    });
+}
+
 fn main() {
+    start_log();
     cosmic_ext_listastic::take_over();
     let args: Vec<String> = match std::env::args_os()
         .skip(1)
@@ -85,7 +112,7 @@ fn main() {
                 .min_height(420.0),
         );
     if let Err(e) = cosmic::app::run_single_instance::<App>(settings, flags) {
-        say!("{} the window stopped: {e}", cosmic_ext_listastic::clock());
+        window_failed(&e);
         std::process::exit(1);
     }
 }
@@ -99,7 +126,12 @@ fn show_due(store: Flags, wanted: Vec<(String, String)>) {
                 .min_height(280.0),
         );
     if let Err(e) = cosmic::app::run::<due::DueApp>(settings, due::DueFlags { store, wanted }) {
-        say!("{} the window stopped: {e}", cosmic_ext_listastic::clock());
+        window_failed(&e);
         std::process::exit(1);
     }
+}
+
+fn window_failed(e: &cosmic::iced::Error) {
+    cosmic_ext_log::error!("window-failed", "The window could not run");
+    cosmic_ext_log::debug!("window-failed", "{e}");
 }

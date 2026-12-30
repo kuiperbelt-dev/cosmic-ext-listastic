@@ -562,7 +562,13 @@ impl TaskStore for FileStore {
                     t.list = list.to_string();
                     out.push(t);
                 }
-                None => say!("{} a task file could not be read", crate::clock()),
+                // The folder is read again after every change.
+                None => {
+                    static TOLD: std::sync::Once = std::sync::Once::new();
+                    TOLD.call_once(|| {
+                        crate::trouble("task-unreadable", "A task file could not be read");
+                    });
+                }
             }
         }
         out.sort_by(|a, b| (a.created, &a.uid).cmp(&(b.created, &b.uid)));

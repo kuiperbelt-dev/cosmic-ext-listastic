@@ -293,40 +293,4 @@ mod tests {
         assert!(r.unwrap_err().0.contains("1 reminders"));
         assert!(!p.complete);
     }
-
-    #[test]
-    fn the_offer_exists_only_while_there_is_something_to_move_and_nothing_decided() {
-        let old = old_store();
-        let none = Progress::default();
-        assert_eq!(offer(&old, &none), Some(Moved { lists: 2, tasks: 3 }));
-        for p in [
-            Progress {
-                complete: true,
-                ..Progress::default()
-            },
-            Progress {
-                declined: true,
-                ..Progress::default()
-            },
-        ] {
-            assert_eq!(offer(&old, &p), None);
-        }
-        let mut empty = MemoryStore::new();
-        empty.add_list("Reminders", None, "On this computer", Caps::FULL);
-        assert_eq!(
-            offer(&empty, &none),
-            None,
-            "one empty list is not worth asking about"
-        );
-        empty.add_list("Other", None, "On this computer", Caps::FULL);
-        assert!(offer(&empty, &none).is_some(), "a second list is kept");
-    }
-
-    #[test]
-    fn progress_round_trips() {
-        let mut p = Progress::default();
-        p.map.insert("a b".replace(' ', "_"), "x-1".into());
-        p.complete = true;
-        assert_eq!(Progress::from_text(&p.to_text()), p);
-    }
 }

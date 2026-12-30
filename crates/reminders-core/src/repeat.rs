@@ -4,6 +4,9 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, Utc, Weekda
 
 use crate::model::Due;
 
+/// A rule that skips more days, weeks, months or years than this is not worked out.
+const MOST_APART: u32 = 1000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Freq {
     Daily,
@@ -183,6 +186,7 @@ impl Repeat {
             .map(|v| v.parse::<i32>().is_ok_and(|n| n != 0 && n.abs() <= 31))
             .unwrap_or(true);
         keys_known
+            && self.interval() <= MOST_APART
             && by_month_day
             && match self.freq() {
                 Some(Freq::Daily | Freq::Yearly) => day.is_none() && month_day.is_none(),

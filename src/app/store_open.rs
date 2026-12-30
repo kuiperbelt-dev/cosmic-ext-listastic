@@ -1,5 +1,6 @@
 //! Choosing and opening the task store, and the subscription that reports changes to it.
 
+use cosmic_ext_log::{error, warning};
 use std::sync::Mutex;
 
 use crate::worker::{SlowStore, Snapshot};
@@ -8,7 +9,7 @@ use cosmic::iced::Subscription;
 use cosmic::iced::futures::stream;
 use reminders_core::{FileStore, TaskStore};
 
-use super::{Flags, Message, log};
+use super::{Flags, Message};
 use crate::eds_store::{EdsStore, Kept, load_copy};
 use crate::fl;
 
@@ -55,7 +56,7 @@ pub fn open_store(flags: &Flags, now: NaiveDateTime, kept: Option<Kept>) -> Open
     match open_with(flags, now, Want::Window(kept)) {
         Ok(opened) => opened,
         Err(e) => {
-            log(&e);
+            error!("store-failed", "The reminders could not be opened: {e}");
             std::process::exit(1);
         }
     }
@@ -110,7 +111,10 @@ fn open_inner(flags: &Flags, now: NaiveDateTime, want: Want) -> Result<Chosen, S
                 *CHANGES.lock().unwrap_or_else(|e| e.into_inner()) = Some(store.changes());
                 return Ok((Box::new(store), true));
             }
-            Err(e) if fall_back => log(&format!("Evolution Data Server is not available: {e}")),
+            Err(e) if fall_back => warning!(
+                "eds-unavailable",
+                "Evolution Data Server is not available, the lists are files: {e}"
+            ),
             Err(_) => return Err("Evolution Data Server is not available".into()),
         }
     }

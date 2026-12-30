@@ -3,13 +3,11 @@
 #![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
 
 #[macro_use]
-#[path = "../crates/reminders-core/src/say.rs"]
 mod say;
 pub mod accounts_view;
 pub mod alerts;
 pub mod app;
 pub mod cli;
-mod copy;
 pub mod demo;
 pub mod due;
 pub mod eds_store;
@@ -19,13 +17,14 @@ pub mod keys;
 pub mod migrate_view;
 pub mod quick_view;
 mod repeat_words;
+pub mod scrap;
 pub mod view;
 pub mod worker;
 
 /// The name shown to people. Also in the .desktop and metainfo files.
 pub const APP_NAME: &str = "Listastic";
 pub const APP_ID: &str = "dev.kuiperbelt.Listastic";
-/// The ID up to version 0.1.1. Data folders made with those versions name it.
+/// The ID up to version 0.1.1. Data folders and links to reminders made with those versions name it.
 pub const OLD_APP_ID: &str = "io.github.prestonbrown.cosmic_ext_listastic";
 
 /// Ends the process, once everything is stored. Closing the last window through the toolkit can crash: it
@@ -51,9 +50,6 @@ pub fn date_order() -> reminders_core::quick::DateOrder {
     reminders_core::quick::DateOrder::of_format(&format)
 }
 
-/// UTC time of day with milliseconds, for log lines.
-pub use reminders_core::clock;
-
 /// The folder that holds the lists: `LISTASTIC_DATA_DIR`, or the app's folder under the XDG data home.
 pub fn data_dir() -> std::path::PathBuf {
     if let Some(d) = std::env::var_os("LISTASTIC_DATA_DIR") {
@@ -72,9 +68,9 @@ pub fn data_dir() -> std::path::PathBuf {
 pub fn take_over() {
     use cosmic_ext_new_id::{Carried, carry, home_folders};
     if let Carried::Failed(e) = carry(&home_folders(OLD_APP_ID, APP_ID)) {
-        say!(
-            "{} the folders of the earlier version were not taken over: {:?}",
-            clock(),
+        cosmic_ext_log::warning!(
+            "folders-not-carried",
+            "The folders of the earlier version were not taken over: {:?}",
             e.kind()
         );
     }

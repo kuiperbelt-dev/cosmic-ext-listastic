@@ -3,8 +3,6 @@
 
 #![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
 
-#[macro_use]
-mod say;
 pub mod change;
 pub mod colors;
 pub mod due;
@@ -18,10 +16,12 @@ pub mod plan;
 pub mod quick;
 pub mod quick_event;
 pub mod repeat;
+pub mod rhythm;
 pub mod series;
 pub mod settings;
 pub mod smart;
 pub mod store;
+pub mod trash;
 
 pub use change::{Change, Merged, Refused};
 pub use extras::Extras;
@@ -33,7 +33,16 @@ pub use store::{
     stamped,
 };
 
-/// UTC time of day with milliseconds, for log lines.
-pub fn clock() -> String {
-    chrono::Utc::now().format("%H:%M:%S%.3f").to_string()
+static TROUBLE: std::sync::OnceLock<fn(&'static str, &'static str)> = std::sync::OnceLock::new();
+
+/// Sets who is told, with a kind and a fixed sentence, of stored files that cannot be read. The program
+/// passes it to its log.
+pub fn on_trouble(told: fn(&'static str, &'static str)) {
+    let _ = TROUBLE.set(told);
+}
+
+fn trouble(kind: &'static str, text: &'static str) {
+    if let Some(told) = TROUBLE.get() {
+        told(kind, text);
+    }
 }

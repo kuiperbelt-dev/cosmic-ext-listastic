@@ -122,3 +122,57 @@ fn the_answer_reaches_a_scheduling_server_as_a_put_it_replies_from() {
     // SCHEDULE-AGENT=CLIENT would tell the server to send nothing.
     assert!(!sent.contains("SCHEDULE-AGENT"), "{sent}");
 }
+
+/// Renames the 22nd of a weekly event that is on the server with `line` in it. Returns what the server was sent.
+fn renamed_with(line: impl Fn(&Rig) -> String) -> Vec<String> {
+    let rig = Rig::start();
+    let event = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//rig//EN\r\nBEGIN:VEVENT\r\nUID:choir\r\nDTSTAMP:20270301T080000Z\r\n\
+SUMMARY:Choir\r\nDTSTART:20270315T150000Z\r\nDTEND:20270315T160000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\n{}\r\n\
+END:VEVENT\r\nEND:VCALENDAR\r\n",
+        line(&rig)
+    );
+    let (server, port) = common::caldav(&rig, "choir", &event, &[]);
+    let (c, s) = common::dav_source(&rig, "rig-dav", "Server", "Calendar", &port, "");
+    let list = [s.clone()];
+    let day = wait("event", || {
+        let all = read(&c, &list, "Server", (3, 14), (4, 1));
+        (all.len() == 3).then(|| all[1].clone())
+    });
+    let mut d = draft("Rehearsal", day.start, day.start + day.duration);
+    d.zone = chrono_tz::UTC;
+    c.modify_event(&s, &day, eds_calendar::Scope::This, &d)
+        .unwrap();
+    let mut puts: Vec<PathBuf> = std::fs::read_dir(server.dir.join("puts"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    puts.sort();
+    let unfolded = |p: &PathBuf| std::fs::read_to_string(p).unwrap().replace("\r\n ", "");
+    puts.iter().map(unfolded).collect()
+}
+
+#[test]
+fn a_file_here_that_a_shared_event_links_to_is_not_sent() {
+    let sent = renamed_with(|rig| {
+        let file = rig.dir.join("secret.txt");
+        std::fs::write(&file, "MADE-UP-SECRET").unwrap();
+        // EDS takes the backslash out.
+        format!("ATTACH:f\\ile://localhost{}", file.display())
+    });
+    assert!(sent.last().unwrap().contains("SUMMARY:Rehearsal"));
+    // The file's content in base64.
+    let secret = "TUFERS1VUC1TRUNSRVQ";
+    assert!(sent.iter().all(|put| !put.contains(secret)), "{sent:?}");
+}
+
+#[test]
+fn a_file_stored_in_an_event_is_still_in_it_after_an_edit() {
+    let sent = renamed_with(|_| {
+        "ATTACH;FILENAME=no te.txt;ENCODING=BASE64;VALUE=BINARY:UkVBTC1GSUxF".into()
+    });
+    let last = sent.last().unwrap();
+    assert!(last.contains("SUMMARY:Rehearsal"));
+    // Once in the series, once in the changed day.
+    assert_eq!(last.matches(":UkVBTC1GSUxF").count(), 2, "{last}");
+}

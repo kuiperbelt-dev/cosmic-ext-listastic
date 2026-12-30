@@ -59,6 +59,7 @@ unsafe extern "C" {
 
     pub fn g_cancellable_new() -> *mut c_void;
     pub fn g_cancellable_cancel(c: *mut c_void);
+    pub fn g_io_error_quark() -> u32;
 
     pub fn g_settings_new(schema: *const c_char) -> *mut GSettings;
     pub fn g_settings_get_strv(s: *mut GSettings, key: *const c_char) -> *mut *mut c_char;
@@ -118,6 +119,29 @@ unsafe extern "C" {
         error: *mut *mut GError,
     ) -> gboolean;
 
+    /// Whether the backend says it can do `capability`.
+    pub fn e_client_check_capability(
+        client: *mut ECalClient,
+        capability: *const c_char,
+    ) -> gboolean;
+    /// The folder of EDS's copies of attached files, a path that belongs to the client.
+    pub fn e_cal_client_get_local_attachment_store(client: *mut ECalClient) -> *const c_char;
+    /// Every part of an entry: the series and its changed days.
+    pub fn e_cal_client_get_objects_for_uid(
+        client: *mut ECalClient,
+        uid: *const c_char,
+        cancellable: *mut c_void,
+        callback: GAsyncReadyCallback,
+        data: *mut c_void,
+    );
+    /// `out` gets a list of ECalComponent that the caller owns.
+    pub fn e_cal_client_get_objects_for_uid_finish(
+        client: *mut ECalClient,
+        result: *mut c_void,
+        out: *mut *mut GSList,
+        error: *mut *mut GError,
+    ) -> gboolean;
+
     pub fn e_reminder_data_new(
         source_uid: *const c_char,
         component: *const ECalComponent,
@@ -160,5 +184,7 @@ unsafe extern "C" {
     ) -> i64;
 }
 
+/// `G_IO_ERROR_CANCELLED`.
+pub const CANCELED: c_int = 19;
 /// `E_CAL_CLIENT_ERROR_OBJECT_NOT_FOUND`.
 pub const OBJECT_NOT_FOUND: c_int = 1;

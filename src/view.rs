@@ -41,6 +41,7 @@ pub fn header_start(app: &App) -> Vec<Element<'_, Message>> {
         Kind::Move => fl!("step-move"),
         Kind::Delete => fl!("step-delete"),
         Kind::Date => fl!("step-date"),
+        Kind::Add => fl!("step-add"),
     };
     let edit = vec![
         match app.undoes() {
@@ -448,6 +449,7 @@ fn layout(app: &App, narrow: bool, compact: bool) -> Element<'_, Message> {
 mod deleted_pane;
 pub use deleted_pane::purge_dialog;
 mod detail_pane;
+pub(crate) mod drag_out;
 mod drawer;
 mod keyed;
 mod list_pane;

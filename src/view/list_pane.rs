@@ -9,7 +9,7 @@ use cosmic::widget::menu::{Item, KeyBind};
 use cosmic_ext_parts::named::alone;
 use std::collections::HashMap;
 
-/// The "+ Section" link, or the field for its name.
+/// The "+ Section" button, or the field for its name.
 fn section_field<'a>(app: &'a App, l: Option<&TaskList>) -> Vec<Element<'a, Message>> {
     let writable = l.is_some_and(|l| app.changeable(&l.id));
     let mut v: Vec<Element<'a, Message>> = Vec::new();
@@ -21,7 +21,7 @@ fn section_field<'a>(app: &'a App, l: Option<&TaskList>) -> Vec<Element<'a, Mess
                 .on_submit(|_| Message::SectionAdd)
                 .width(Length::Fixed(180.0))
                 .into(),
-            None => button::link(fl!("section-add"))
+            None => button::standard(fl!("section-add"))
                 .on_press(Message::SectionNew(true))
                 .into(),
         });
@@ -42,9 +42,6 @@ fn section_title(key: &SectionKey, app: &App) -> Option<(String, bool)> {
         SectionKey::Named(n) => (n.clone(), false),
     })
 }
-
-/// The height a toast takes at the bottom of the window, with its margin.
-const TOAST_ROOM: f32 = 56.0;
 
 fn open_count(app: &App, secs: &[Section]) -> usize {
     let rows = secs.iter().flat_map(|s| &s.rows);
@@ -168,6 +165,8 @@ pub(super) fn main_pane(app: &App, compact: bool, beside: bool) -> Element<'_, M
                     } else {
                         fl!("show-completed", count = done)
                     })
+                    // Room above and below the words, so it takes a click as a control does.
+                    .padding([sp.space_xxxs, 0])
                     .on_press(Message::ToggleCompleted)
                 });
                 let mut items: Vec<Element<'_, Message>> = vec![
@@ -264,7 +263,7 @@ pub(super) fn main_pane(app: &App, compact: bool, beside: bool) -> Element<'_, M
     };
     // A toast lies over the bottom of the window: New and quick add stand above it.
     let toast_room = app.toast_shown().then(|| {
-        let height = TOAST_ROOM + super::repeat_notice::extra_room(app);
+        let height = super::repeat_notice::toast_room() + super::repeat_notice::extra_room(app);
         widget::space::vertical().height(Length::Fixed(height))
     });
     let foot = column::with_capacity(3)
@@ -450,8 +449,11 @@ fn section_heading<'a>(app: &'a App, s: &Section) -> Element<'a, Message> {
     } else {
         muted
     }));
+    // As high as its buttons, so a heading with none is as high as one with.
     let mut head = row::with_capacity(3)
         .spacing(sp.space_xs)
+        // The height includes the padding above it.
+        .height(Length::Fixed((sp.space_l + sp.space_xxs).into()))
         .align_y(Alignment::Center);
     let fold = match &s.key {
         SectionKey::Named(name) if app.in_list_view() => Some(Message::SectionFold(name.clone())),
@@ -460,15 +462,11 @@ fn section_heading<'a>(app: &'a App, s: &Section) -> Element<'a, Message> {
     };
     if let Some(fold) = fold {
         head = head.push(
-            button::icon(
-                icon::from_name(if folded {
-                    "go-next-symbolic"
-                } else {
-                    "go-down-symbolic"
-                })
-                .size(14),
-            )
-            .padding(0)
+            button::icon(icon::from_name(if folded {
+                "go-next-symbolic"
+            } else {
+                "go-down-symbolic"
+            }))
             .tooltip(fl!("section-fold"))
             .on_press(fold),
         );
@@ -478,8 +476,7 @@ fn section_heading<'a>(app: &'a App, s: &Section) -> Element<'a, Message> {
         head = head
             .push(widget::space::horizontal().width(Length::Fill))
             .push(
-                button::icon(icon::from_name("edit-symbolic").size(14))
-                    .padding(sp.space_xxxs)
+                button::icon(icon::from_name("edit-symbolic"))
                     .tooltip(fl!("section-edit"))
                     .on_press(Message::SectionEditOpen(name.clone())),
             );
@@ -487,7 +484,7 @@ fn section_heading<'a>(app: &'a App, s: &Section) -> Element<'a, Message> {
     let head: Element<'a, Message> = match app.section_edit.as_ref() {
         Some(e) if named.as_ref().is_some_and(|(n, _)| *n == e.old) => section_editor(app, e),
         _ => head
-            .padding([sp.space_xs, sp.space_xs, sp.space_xxs, sp.space_xs])
+            .padding([sp.space_xxs, sp.space_xs, 0, sp.space_xs])
             .into(),
     };
     match named {

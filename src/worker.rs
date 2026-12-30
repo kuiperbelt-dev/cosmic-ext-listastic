@@ -73,6 +73,12 @@ pub enum Output {
     Nothing,
     List(ListId),
     Moved(Moved),
+    /// A reminder another app added: the UID it was saved with and the one the store holds it under.
+    Added {
+        list: ListId,
+        uid: String,
+        stored: String,
+    },
     /// The store was opened; `eds` when it is Evolution Data Server.
     Opened {
         eds: bool,
@@ -161,7 +167,11 @@ impl Worker {
                     let result = (job.run)(store.as_mut());
                     let slow = started.elapsed();
                     if slow > Duration::from_millis(500) {
-                        crate::app::log(&format!("a store write took {} ms", slow.as_millis()));
+                        cosmic_ext_log::debug!(
+                            "slow-write",
+                            "a store write took {} ms",
+                            slow.as_millis()
+                        );
                     }
                     stale |= job.reload || result.is_err();
                     let left = q.fetch_sub(1, Ordering::SeqCst) - 1;
@@ -327,7 +337,10 @@ pub fn forget(trash: &Trash, ids: &[String], uids: &[String]) {
 }
 
 pub fn trash_failed() {
-    crate::app::log("the list of deleted reminders could not be written");
+    cosmic_ext_log::error!(
+        "trash-save-failed",
+        "The list of deleted reminders could not be written"
+    );
 }
 
 /// Runs `write` for each of `all`. One that someone else's change is in the way of does not keep the others from being

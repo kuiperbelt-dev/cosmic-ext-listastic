@@ -47,7 +47,7 @@ for theme in dark light; do
     fi
     for scene in $SCENES; do
         env -i PATH="$PATH" HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
-            WAYLAND_DISPLAY="$SOCK" DBUS_SESSION_BUS_ADDRESS="$BUS" COSMIC_DISABLE_DIRECT_SCANOUT=1 LISTASTIC_NOW=2026-12-21T08:00 LANG=en_US.UTF-8 \
+            WAYLAND_DISPLAY="$SOCK" DBUS_SESSION_BUS_ADDRESS="$BUS" COSMIC_DISABLE_DIRECT_SCANOUT=1 KUIPERBELT_LOG=stderr LISTASTIC_NOW=2026-12-21T08:00 LANG=en_US.UTF-8 \
             LISTASTIC_SCENE="$scene" "$BIN" --demo > "$WORK/app.log" 2>&1 &
         APP_PID=$!
         for _ in $(seq 100); do grep -q started "$WORK/app.log" && break; sleep 0.1; done

@@ -291,7 +291,6 @@ mod tests {
     use chrono::NaiveDate;
 
     use super::*;
-    use crate::quick::parse;
 
     fn at(d: u32, h: u32, min: u32) -> NaiveDateTime {
         NaiveDate::from_ymd_opt(2026, 12, d)
@@ -381,52 +380,14 @@ mod tests {
     fn a_bare_hour_in_a_range_into_the_night_is_the_near_one() {
         for (line, from, to) in [
             ("x friday 11pm to 1", at(25, 23, 0), at(26, 1, 0)),
-            ("x friday 23:00 to 1", at(25, 23, 0), at(26, 1, 0)),
-            ("x friday 11pm to 12", at(25, 23, 0), at(26, 0, 0)),
             ("x friday 11-1am", at(25, 23, 0), at(26, 1, 0)),
             ("x 10 to 2am friday", at(25, 22, 0), at(26, 2, 0)),
-            ("x friday 10:30 to 1am", at(25, 22, 30), at(26, 1, 0)),
-            ("x friday 10 to 12am", at(25, 22, 0), at(26, 0, 0)),
-            ("x friday 12 to 1am", at(25, 0, 0), at(25, 1, 0)),
-            ("x friday 12:30 to 1am", at(25, 0, 30), at(25, 1, 0)),
-            ("x friday 13:00 to 2am", at(25, 13, 0), at(26, 2, 0)),
-            ("x friday 9pm to 9", at(25, 21, 0), at(26, 9, 0)),
-            ("x friday 5 to 6am", at(25, 5, 0), at(25, 6, 0)),
             ("x friday 9 to 11am", at(25, 9, 0), at(25, 11, 0)),
             ("x friday 9am to 5", at(25, 9, 0), at(25, 17, 0)),
             ("x friday 9 to 5", at(25, 9, 0), at(25, 17, 0)),
         ] {
             let want = ("x".to_string(), Some(Due::DateTime(from)), Some(to));
             assert_eq!(friday(line), want, "{line}");
-        }
-    }
-
-    #[test]
-    fn at_noon_is_all_time() {
-        assert_eq!(p("lunch at noon friday").title, "lunch");
-        assert_eq!(
-            p("lunch at noon friday").start,
-            Some(Due::DateTime(at(25, 12, 0)))
-        );
-        assert_eq!(parse("lunch at noon", at(21, 9, 0)).title, "lunch");
-    }
-
-    #[test]
-    fn a_range_without_a_day_is_the_next_time_it_starts() {
-        let q = p("standup 3pm to 4pm");
-        assert_eq!(q.start, Some(Due::DateTime(at(21, 15, 0))));
-        assert_eq!(q.end, Some(at(21, 16, 0)));
-        let q = p("standup 9 to 10am");
-        assert_eq!(q.start, Some(Due::DateTime(at(22, 9, 0))));
-        assert_eq!(q.end, Some(at(22, 10, 0)));
-    }
-
-    #[test]
-    fn bare_numbers_with_no_day_are_title_text() {
-        for line in ["read chapters 1-2", "count 1 to 2"] {
-            let q = p(line);
-            assert_eq!(q.title, line);
-            assert_eq!((q.start, q.end), (None, None), "{line}");
         }
     }
 
@@ -452,64 +413,5 @@ mod tests {
             friday("x for 2 hours friday 1pm"),
             timed("x", (13, 0), (15, 0))
         );
-    }
-
-    #[test]
-    fn a_duration_needs_a_start_time() {
-        let q = p("fast for 2 hours friday");
-        assert_eq!(q.title, "fast for 2 hours");
-        assert_eq!(q.start, Some(Due::Date(at(25, 0, 0).date())));
-        assert_eq!(q.end, None);
-        assert_eq!(p("shop for 5 people friday 1pm").title, "shop for 5 people");
-    }
-
-    #[test]
-    fn places() {
-        let q = p("dinner at Luigi's on Main friday 7pm");
-        assert_eq!(q.title, "dinner");
-        assert_eq!(q.place.as_deref(), Some("Luigi's on Main"));
-        assert_eq!(q.start, Some(Due::DateTime(at(25, 19, 0))));
-        let q = p("sync tomorrow 9am @Room4");
-        assert_eq!(q.place.as_deref(), Some("Room4"));
-        assert_eq!(q.title, "sync");
-        let q = p("sync at HQ at 3pm");
-        assert_eq!(q.place.as_deref(), Some("HQ"));
-        assert_eq!(q.start, Some(Due::DateTime(at(21, 15, 0))));
-        // "at" before a time is the time, and a trailing "at" is title text.
-        assert_eq!(p("call at 3pm").place, None);
-        assert_eq!(p("what to look at").title, "what to look at");
-    }
-
-    #[test]
-    fn a_date_alone_is_all_day_and_repeats_are_read() {
-        let q = p("holiday dec 24");
-        assert_eq!(q.start, Some(Due::Date(at(24, 0, 0).date())));
-        assert_eq!(q.end, None);
-        let q = p("gym every monday 7am for 1 hour");
-        assert_eq!(q.title, "gym");
-        assert_eq!(q.start, Some(Due::DateTime(at(28, 7, 0))));
-        assert_eq!(q.end, Some(at(28, 8, 0)));
-        assert_eq!(
-            q.repeat.map(|r| r.rrule().to_string()).as_deref(),
-            Some("FREQ=WEEKLY;BYDAY=MO")
-        );
-    }
-
-    #[test]
-    fn marks_that_only_reminders_have_stay_in_the_title() {
-        assert_eq!(p("party !!! *").title, "party !!! *");
-    }
-
-    #[test]
-    fn a_reminder_reads_the_same_day_and_time_as_an_event() {
-        for line in [
-            "x tomorrow 9am",
-            "x friday",
-            "x in 2 hours",
-            "x tonight at 9",
-            "x 9am",
-        ] {
-            assert_eq!(parse(line, at(21, 14, 0)).due, p(line).start, "{line}");
-        }
     }
 }

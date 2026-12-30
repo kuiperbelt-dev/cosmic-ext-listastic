@@ -18,7 +18,7 @@ BUS=$(sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' "$ENVF")
 mkdir -p "$WORK/home" "$WORK/data"
 env -i PATH="$PATH" HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
     WAYLAND_DISPLAY="$SOCK" DBUS_SESSION_BUS_ADDRESS="$BUS" LISTASTIC_DATA_DIR="$WORK/data" \
-    LISTASTIC_NOW=2026-12-21T08:00 "$BIN" --files > "$WORK/app.log" 2>&1 &
+    KUIPERBELT_LOG=stderr LISTASTIC_NOW=2026-12-21T08:00 "$BIN" --files > "$WORK/app.log" 2>&1 &
 PID=$!
 for _ in $(seq 100); do grep -q started "$WORK/app.log" && break; sleep 0.1; done
 sleep 1.5

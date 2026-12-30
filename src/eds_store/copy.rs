@@ -13,8 +13,8 @@ use reminders_core::{as_stored, ical};
 use serde::{Deserialize, Serialize};
 
 use super::{Mirror, lock, parse_tasks};
-use crate::app::log;
 use crate::worker::Snapshot;
+use cosmic_ext_log::{debug, warning};
 
 /// Changes with what the file holds; a copy of another number is ignored.
 const FORMAT: u32 = 1;
@@ -187,14 +187,15 @@ impl Saver {
                 match save(&dir, &kept) {
                     Ok(()) => {
                         let tasks: usize = kept.lists.iter().map(|l| l.todos.len()).sum();
-                        log(&format!(
+                        debug!(
+                            "copy-saved",
                             "copy saved: {} lists, {tasks} tasks, {} ms",
                             kept.lists.len(),
                             started.elapsed().as_millis()
-                        ));
+                        );
                         written = Some(kept);
                     }
-                    Err(e) => log(&format!("copy not saved: {}", e.kind())),
+                    Err(e) => warning!("copy-not-saved", "The copy was not saved: {}", e.kind()),
                 }
             }
         });

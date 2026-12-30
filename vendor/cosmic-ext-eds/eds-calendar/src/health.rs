@@ -25,7 +25,7 @@ use zbus::message::Type;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use crate::client::{Client, Error, SOURCES_NAME, code};
-use crate::log::Log;
+use crate::log::{Failing, Log};
 use crate::source::{self, RawSource, key_value};
 use crate::watch::{Ticker, is_tick, next_pause, pause, wake};
 use crate::worker::Config;
@@ -654,16 +654,33 @@ pub fn watch(config: &Config) -> Watch {
             let mut book = Book::default();
             let mut sent: Option<Vec<Account>> = None;
             let mut wait = Duration::ZERO;
+            let failing = Failing::default();
+            let note = |error: Option<&str>| {
+                failing.note(
+                    &log,
+                    "",
+                    error,
+                    ("account-watch-failed", "The accounts could not be watched"),
+                    ("account-watch-recovered", "The accounts are watched again"),
+                );
+            };
+            let up = || note(None);
             while !flag.load(Ordering::Relaxed) {
                 let started = Instant::now();
                 let r = follow(
-                    &config, &mut book, &mut sent, &tx, &flag, &forgotten, &wakes,
+                    (&config, &up),
+                    &mut book,
+                    &mut sent,
+                    &tx,
+                    &flag,
+                    &forgotten,
+                    &wakes,
                 );
                 if let Ok(mut w) = wakes.lock() {
                     *w = None;
                 }
                 if let Err(e) = r {
-                    log.line(&format!("account watch failed: {e}"));
+                    note(Some(&e.0));
                 }
                 wait = next_pause(wait, started.elapsed());
                 pause(&flag, wait);
@@ -882,15 +899,20 @@ fn refresh(config: &Config, sources: Vec<source::Source>) {
             .iter()
             .filter(|s| client.refresh(s).is_err())
             .count();
-        log.line(&format!(
+        let line = format!(
             "account works again: {} lists refreshed, {failed} failed",
             sources.len() - failed
-        ));
+        );
+        if failed > 0 {
+            log.warning("refresh-failed", &line);
+        } else {
+            log.debug("account-refreshed", &line);
+        }
     });
 }
 
 fn follow(
-    config: &Config,
+    (config, up): (&Config, &dyn Fn()),
     book: &mut Book,
     sent: &mut Option<Vec<Account>>,
     tx: &Sender<Vec<Account>>,
@@ -932,6 +954,7 @@ fn follow(
         *w = Some(listener.clone());
     }
     let _ticker = Ticker::every(listener, TICK);
+    up();
     let network = Network::follow(listener, config.call_timeout);
     let (sources, mut paths) = read_sources(conn)?;
     book.set_sources(sources, Instant::now());
@@ -977,10 +1000,16 @@ fn follow(
                 _ => Vec::new(),
             })
             .collect();
-        log.line(&format!(
-            "accounts: {}, {broken} not working, status {codes:?}",
+        let line = format!(
+            "{broken} of {} accounts cannot be updated, server status {codes:?}",
             now.len()
-        ));
+        );
+        let was = sent.iter().flatten().any(|a| a.state != State::Fine);
+        match (was, broken > 0) {
+            (false, true) => log.warning("account-failing", &line),
+            (true, false) => log.info("accounts-working", "Every account works again"),
+            _ => log.debug("accounts", &line),
+        }
         *sent = Some(now.clone());
         let _ = tx.send_blocking(now);
     };

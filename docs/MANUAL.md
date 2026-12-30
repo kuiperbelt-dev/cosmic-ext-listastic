@@ -95,7 +95,7 @@ keep it as text.
   - **Repeat…** opens the task at **Repeat**.
   - A question left unanswered twice is not asked again for that title and list.
 - **Show completed**, under a list's name, brings back what you have checked off.
-- To copy one, select it and press **Ctrl+C**. It pastes as text.
+- To copy one, select it and press **Ctrl+C**. It pastes as text, and in a Jotmark note as a card you can check off.
 - To delete one, open it and choose **Delete reminder**. Its subtasks go with it, to **Recently deleted**.
 - Ctrl+Z takes back a check-off, a move, a delete or a date change, one step after another. Ctrl+Shift+Z does
   it again. So does **Undo** on the note that appears at the bottom.

@@ -1,4 +1,6 @@
 /target
+/contacts-core/Cargo.lock
+/eds-contacts/Cargo.lock
 /dist
 /.worktrees
 .cargo/

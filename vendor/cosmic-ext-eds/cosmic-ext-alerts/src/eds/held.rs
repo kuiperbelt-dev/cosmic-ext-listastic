@@ -1,6 +1,8 @@
 //! What EDS holds: the lists of past (shown, not dismissed) and snoozed reminders, and taking reminders out of
 //! them or putting them in.
 
+use eds_calendar::attach::sends_files;
+
 use super::*;
 
 /// How long the end of the service waits for the last dismissals to be stored.
@@ -214,15 +216,16 @@ pub(super) fn dismiss_matching(which: &Which) -> (u32, HashSet<(String, String)>
                 id: r.id.clone(),
                 trigger: r.trigger,
                 since: Instant::now(),
+                asked: false,
             };
-            if is_open(w, &d) {
-                dismiss(w, d, std::ptr::null_mut());
-            } else {
-                with_state(|s| s.dismissing.push(d));
-            }
+            with_state(|s| s.dismissing.push(d));
         }
     }
     with_state(|s| {
+        for d in &mut s.dismissing {
+            // SAFETY: the watcher is live, and so are the reminders that wait.
+            unsafe { ask_parts(w, d) };
+        }
         if !s.dismissing.is_empty() && !s.open_check {
             s.open_check = true;
             // SAFETY: called on the GLib thread; the callback takes no data.
@@ -232,19 +235,95 @@ pub(super) fn dismiss_matching(which: &Which) -> (u32, HashSet<(String, String)>
     (seen.len() as u32, matched)
 }
 
-/// Whether the watcher has opened the calendar of the reminder.
+/// Asks for the parts of the reminder's event or task once the watcher has opened its calendar; `parts_cb` goes on
+/// from there. EDS notes a dismissal in the calendar by sending the whole entry to its server.
 ///
 /// # Safety
 /// `w` is a live watcher and `d.rd` a live reminder.
-unsafe fn is_open(w: *mut EReminderWatcher, d: &Dismissal) -> bool {
-    // SAFETY: per the contract; the client is a reference of ours.
+unsafe fn ask_parts(w: *mut EReminderWatcher, d: &mut Dismissal) {
+    let Ok(uid) = CString::new(d.id.uid.as_str()) else {
+        return;
+    };
+    // SAFETY: per the contract; the client is a reference of ours, the call holds its own, and `parts_cb` takes the
+    // box back.
     unsafe {
         let client = e_reminder_watcher_ref_opened_client(w, e_reminder_data_get_source_uid(d.rd));
-        if !client.is_null() {
-            g_object_unref(client.cast());
+        if client.is_null() {
+            return;
         }
-        !client.is_null()
+        if !std::mem::replace(&mut d.asked, true) {
+            let which = Box::new((d.id.clone(), d.trigger));
+            e_cal_client_get_objects_for_uid(
+                client,
+                uid.as_ptr(),
+                std::ptr::null_mut(),
+                parts_cb,
+                Box::into_raw(which).cast(),
+            );
+        }
+        g_object_unref(client.cast());
     }
+}
+
+/// Dismisses the reminder whose parts have come. The calendar is not told when EDS would send files of this computer
+/// with them, or when they could not be read.
+unsafe extern "C" fn parts_cb(client: *mut c_void, result: *mut c_void, data: *mut c_void) {
+    let client: *mut ECalClient = client.cast();
+    let mut list: *mut GSList = std::ptr::null_mut();
+    let mut err: *mut GError = std::ptr::null_mut();
+    // SAFETY: `ask_parts` made the box; GLib calls this once, with the client and the task's result.
+    let (which, read, has_server, folder) = unsafe {
+        (
+            *Box::from_raw(data.cast::<(Identity, i64)>()),
+            e_cal_client_get_objects_for_uid_finish(client, result, &mut list, &mut err) != 0,
+            e_client_check_capability(client, c"refresh-supported".as_ptr()) != 0,
+            text(e_cal_client_get_local_attachment_store(client)),
+        )
+    };
+    let mut parts = Vec::new();
+    let mut link = list;
+    while !link.is_null() {
+        // SAFETY: a list of components that is ours until it is freed below.
+        unsafe {
+            parts.push(component_text((*link).data.cast()));
+            link = (*link).next;
+        }
+    }
+    if !list.is_null() {
+        // SAFETY: nothing uses the list after this.
+        unsafe { g_slist_free_full(list, g_object_unref) };
+    }
+    let tell = if read {
+        !has_server || !sends_files(&parts, &folder)
+    } else {
+        // SAFETY: `err` is NULL or ours.
+        let code = unsafe { error_code(err) };
+        cosmic_ext_log::warning!("dismiss-unread", "An entry could not be read: {code}");
+        false
+    };
+    if read && !tell {
+        cosmic_ext_log::warning!(
+            "attachments-unsafe",
+            "1 dismissal was kept from its calendar: the entry links to files here"
+        );
+    }
+    with_state(|s| {
+        // It is gone when the watcher has ended meanwhile.
+        let at = s
+            .dismissing
+            .iter()
+            .position(|d| (&d.id, d.trigger) == (&which.0, which.1));
+        if let Some(at) = at {
+            let d = s.dismissing.remove(at);
+            let cancellable = if tell {
+                std::ptr::null_mut()
+            } else {
+                s.canceled
+            };
+            // SAFETY: only a live watcher has dismissals waiting; see `dismiss_unopened`.
+            unsafe { dismiss(s.watcher, d, cancellable) };
+        }
+    });
 }
 
 /// # Safety
@@ -257,18 +336,17 @@ unsafe fn dismiss(w: *mut EReminderWatcher, d: Dismissal, cancellable: *mut c_vo
     }
 }
 
-/// Dismisses the waiting ones whose calendar has opened, and those that have waited too long.
+/// Asks for the parts of the waiting ones whose calendar has opened, and dismisses those that have waited too long.
 unsafe extern "C" fn open_check_cb(_: *mut c_void) -> gboolean {
     with_state(|s| {
         let (w, canceled) = (s.watcher, s.canceled);
-        for d in std::mem::take(&mut s.dismissing) {
+        for mut d in std::mem::take(&mut s.dismissing) {
             // SAFETY: only a live watcher has dismissals waiting; see `dismiss_unopened`.
             unsafe {
-                if is_open(w, &d) {
-                    dismiss(w, d, std::ptr::null_mut());
-                } else if d.since.elapsed() > OPENS_WITHIN {
+                if d.since.elapsed() > OPENS_WITHIN {
                     dismiss(w, d, canceled);
                 } else {
+                    ask_parts(w, &mut d);
                     s.dismissing.push(d);
                 }
             }
@@ -335,6 +413,14 @@ unsafe extern "C" fn dismissed_cb(watcher: *mut c_void, result: *mut c_void, _: 
     let ok = unsafe { e_reminder_watcher_dismiss_finish(watcher.cast(), result, &mut err) };
     if ok == 0 {
         // SAFETY: `err` is NULL or ours.
-        log(&format!("dismiss failed: {}", unsafe { error_code(err) }));
+        let (kept_away, code) = unsafe {
+            let canceled =
+                !err.is_null() && ((*err).domain, (*err).code) == (g_io_error_quark(), CANCELED);
+            (canceled, error_code(err))
+        };
+        // Then the reminder is off the lists, and only its calendar was not told.
+        if !kept_away {
+            cosmic_ext_log::warning!("dismiss-failed", "A reminder was not dismissed: {code}");
+        }
     }
 }

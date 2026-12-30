@@ -1,3 +1,17 @@
+cosmic-ext-alerts (0.1.3) unstable; urgency=medium
+
+  * Security: answering the alert of an event in a shared calendar could
+    send a file of your computer to the server (CVE-2026-110777 in
+    Evolution Data Server). Alerts leaves such attachments out.
+
+ -- Preston Brown <7024735+prestonbrown@users.noreply.github.com>  Wed, 30 Dec 2026 10:30:35 -0500
+
+cosmic-ext-alerts (0.1.2) unstable; urgency=medium
+
+  * Builds and runs on Fedora 45. Nothing changes on Debian and Ubuntu.
+
+ -- Preston Brown <7024735+prestonbrown@users.noreply.github.com>  Tue, 29 Dec 2026 10:30:00 -0500
+
 cosmic-ext-alerts (0.1.1) unstable; urgency=medium
 
   * New ID, dev.kuiperbelt.Alerts. The choice of who alerts stays.

@@ -15,7 +15,7 @@ use zbus::zvariant::OwnedObjectPath;
 use zbus::{MatchRule, message::Message};
 
 use crate::client::{Client, Error, SOURCES_NAME, code};
-use crate::log::Log;
+use crate::log::{Failing, Log};
 use crate::source::Source;
 use crate::worker::Reply;
 
@@ -66,13 +66,27 @@ impl Watcher {
             .name("eds-calendar-watch".into())
             .spawn(move || {
                 let (mut again, mut wait) = (false, Duration::ZERO);
+                let failing = Failing::default();
+                let note = |error: Option<&str>| {
+                    failing.note(
+                        &log,
+                        "",
+                        error,
+                        ("watch-failed", "A calendar could not be watched"),
+                        ("watch-recovered", "The calendar is watched again"),
+                    );
+                };
+                let up = || {
+                    log.debug("watching", "watching a calendar");
+                    note(None);
+                };
                 while !flag.load(Ordering::Relaxed) {
                     let started = std::time::Instant::now();
                     let r =
-                        watch_calendar(bus.as_deref(), timeout, &source, again, &tx, &flag, &log);
+                        watch_calendar(bus.as_deref(), timeout, &source, again, &tx, &flag, &up);
                     again = true;
                     if let Err(e) = r {
-                        log.line(&format!("watch failed: {e}"));
+                        note(Some(&e.0));
                     }
                     wait = next_pause(wait, started.elapsed());
                     pause(&flag, wait);
@@ -94,12 +108,29 @@ impl Watcher {
             .name("eds-calendar-registry".into())
             .spawn(move || {
                 let (mut again, mut wait) = (false, Duration::ZERO);
+                let failing = Failing::default();
+                let note = |error: Option<&str>| {
+                    failing.note(
+                        &log,
+                        "",
+                        error,
+                        (
+                            "registry-watch-failed",
+                            "The list of calendars could not be watched",
+                        ),
+                        (
+                            "registry-watch-recovered",
+                            "The list of calendars is watched again",
+                        ),
+                    );
+                };
+                let up = || note(None);
                 while !flag.load(Ordering::Relaxed) {
                     let started = std::time::Instant::now();
-                    let r = watch_registry(bus.as_deref(), timeout, again, &tx, &flag);
+                    let r = watch_registry(bus.as_deref(), timeout, again, &tx, &flag, &up);
                     again = true;
                     if let Err(e) = r {
-                        log.line(&format!("registry watch failed: {e}"));
+                        note(Some(&e.0));
                     }
                     wait = next_pause(wait, started.elapsed());
                     pause(&flag, wait);
@@ -175,7 +206,7 @@ fn watch_calendar(
 
     tx: &Sender<Reply>,
     stop: &AtomicBool,
-    log: &Log,
+    up: &dyn Fn(),
 ) -> Result<(), Error> {
     let client = Client::connect(bus, timeout)?;
     let cal = client.open_calendar(source)?;
@@ -201,7 +232,7 @@ fn watch_calendar(
         .map_err(|_| Error("match".into()))?;
     let _ticker = Ticker::start(conn);
     view.call_method("Start", &()).map_err(code)?;
-    log.line("watching a calendar");
+    up();
     let mut loaded = false;
     for msg in messages {
         let Ok(msg) = msg else { break };
@@ -246,6 +277,7 @@ fn watch_registry(
     again: bool,
     tx: &Sender<Reply>,
     stop: &AtomicBool,
+    up: &dyn Fn(),
 ) -> Result<(), Error> {
     let client = Client::connect(bus, timeout)?;
     let conn = client.connection();
@@ -259,6 +291,7 @@ fn watch_registry(
         .map_err(code)?
         .add_match_rule(rule)
         .map_err(|_| Error("match".into()))?;
+    up();
     let _ticker = Ticker::start(conn);
     if again {
         let _ = tx.send_blocking(Reply::SourcesChanged);

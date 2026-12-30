@@ -163,27 +163,10 @@ mod tests {
     }
 
     #[test]
-    fn a_line_with_no_list_goes_to_the_default_list() {
-        let lists = lists();
-        let s = Settings {
-            default_list: Some("l2".into()),
-            ..Settings::default()
-        };
-        let p = plan("buy milk", now(), &lists, &s, None);
-        assert_eq!(p.len(), 1);
-        assert_eq!(p[0].list.map(|l| l.id.as_str()), Some("l2"));
-    }
-
-    #[test]
-    fn with_no_default_chosen_the_first_writable_list_is_used() {
-        let lists = lists();
-        let p = plan("buy milk", now(), &lists, &Settings::default(), None);
-        assert_eq!(p[0].list.map(|l| l.id.as_str()), Some("l1"));
-    }
-
-    #[test]
     fn a_typed_list_overrides_the_default_and_an_unknown_word_stays_in_the_title() {
-        let lists = lists();
+        let mut lists = lists();
+        // A whole name goes before a longer one that starts with it.
+        lists.insert(0, list("l0", "Homework", Caps::FULL));
         let s = Settings {
             default_list: Some("l2".into()),
             ..Settings::default()
@@ -205,18 +188,6 @@ mod tests {
         let p = plan("a\nb #work\nc", now(), &lists, &Settings::default(), None);
         let got: Vec<_> = p.iter().map(|p| p.list.map(|l| l.id.as_str())).collect();
         assert_eq!(got, [Some("l1"), Some("l2"), Some("l1")]);
-    }
-
-    #[test]
-    fn the_open_list_takes_a_line_with_no_list_and_a_typed_one_still_wins() {
-        let lists = lists();
-        let s = Settings {
-            default_list: Some("l1".into()),
-            ..Settings::default()
-        };
-        let p = plan("buy milk\nbuy eggs #home", now(), &lists, &s, Some("l2"));
-        let got: Vec<_> = p.iter().map(|p| p.list.map(|l| l.id.as_str())).collect();
-        assert_eq!(got, [Some("l2"), Some("l1")]);
     }
 
     #[test]
@@ -253,23 +224,9 @@ mod tests {
         let saved = s.tasks(&work).unwrap();
         assert_eq!(saved.len(), 2);
         assert!(saved.iter().any(|t| t.title == "Trip" && t.due.is_some()));
+        let sub = saved.iter().find(|t| t.title == "tickets").unwrap();
+        assert_eq!(sub.parent.as_ref(), Some(&added[0].task.uid));
         assert!(s.tasks(&s.lists()[0].id).unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_typed_time_notifies_and_a_typed_date_does_not() {
-        let mut s = store();
-        add(
-            &mut s,
-            "call tomorrow 9am\nbills friday",
-            now(),
-            &Settings::default(),
-        )
-        .unwrap();
-        let saved = s.all_tasks();
-        let notify = |title: &str| saved.iter().find(|t| t.title == title).unwrap().notify;
-        assert_eq!(notify("call"), Some(0));
-        assert_eq!(notify("bills"), None);
     }
 
     #[test]
@@ -284,23 +241,5 @@ mod tests {
         assert!(s.all_tasks().is_empty());
         let mut none = crate::store::MemoryStore::new();
         assert!(add(&mut none, "x", now(), &Settings::default()).is_err());
-    }
-
-    #[test]
-    fn subtasks_are_filed_under_their_parent_in_the_same_list() {
-        let lists = lists();
-        let p = plan(
-            "Trip\n- tickets\n- hotel",
-            now(),
-            &lists,
-            &Settings::default(),
-            None,
-        );
-        let t = reminders(&p[0].q, "l1");
-        assert_eq!(t.len(), 3);
-        assert_eq!(t[0].title, "Trip");
-        assert_eq!(t[1].parent.as_deref(), Some(t[0].uid.as_str()));
-        assert_eq!((t[1].order, t[2].order), (Some(0), Some(1)));
-        assert!(t.iter().all(|x| x.list == "l1"));
     }
 }

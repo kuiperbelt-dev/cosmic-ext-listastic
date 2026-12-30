@@ -38,29 +38,13 @@ impl App {
                     self.move_to_list(&uid, &target);
                 }
             }
-            RowAction::Copy => return self.copy_reminder(&uid),
+            RowAction::Copy => return self.scrap_copy(&uid),
             RowAction::Delete if self.selected.as_ref() == Some(&uid) => self.delete_selected(),
             RowAction::Delete => {
                 self.delete_uid(&uid);
             }
         }
         Task::none()
-    }
-
-    pub(super) fn copy_selected(&mut self) -> Task<Message> {
-        match self.selected.clone() {
-            Some(uid) => self.copy_reminder(&uid),
-            None => Task::none(),
-        }
-    }
-
-    fn copy_reminder(&mut self, uid: &str) -> Task<Message> {
-        let Some(t) = self.task(uid) else {
-            return Task::none();
-        };
-        let copied = crate::copy::copied(t, self.now, self.h24);
-        let write = cosmic::iced::clipboard::write_data(copied);
-        Task::batch([write, self.toast(fl!("copied"))])
     }
 
     /// Whether the list can be deleted: it takes changes, has been read and is not one the account keeps.

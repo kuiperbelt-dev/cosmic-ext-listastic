@@ -161,6 +161,7 @@ step-reopen = reopen
 step-move = move
 step-delete = delete
 step-date = date change
+step-add = adding a reminder
 list-built-in = This list can't be deleted
 list-kept = This account does not allow deleting lists
 undo-read-only = Not undone. The list can't be changed now.
@@ -297,6 +298,7 @@ account-unreachable = Can’t connect. Showing saved tasks.
 account-error = Could not update this account. Try again later, or sign in again.
 account-error-full = Could not update this account. Its storage is full.
 account-error-denied = Could not update this account. You don’t have permission on the server.
+account-error-gone = A list is not on the server anymore. It was deleted, or is no longer shared with you.
 
 settings-title = Settings
 settings-new = New reminders
@@ -322,6 +324,18 @@ alerts-not-saved = The choice could not be saved.
 app-summary = Reminders and to-do app for the COSMIC™ desktop
 about-feedback = Send feedback
 
+# A reminder as another app shows it
+scrap-untitled = Untitled reminder
+scrap-done = Done
+scrap-due = Due
+scrap-list = List
+scrap-not-read = This list has not been read yet.
+scrap-moved = Date changed to { $when }
+scrap-added = Added { $title }
+scrap-nothing = There is no reminder in this.
+scrap-event = This is a calendar event, not a reminder.
+scrap-one-only = Only one reminder can be added at a time.
+scrap-too-big = This is too long for a reminder.
 
 recently-deleted = Recently deleted
 trash-empty = Empty…

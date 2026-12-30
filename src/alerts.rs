@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use eds_calendar::alerts::{Service, address};
 
-use crate::app::log;
+use cosmic_ext_log::warning;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// Starting a systemd unit can take a while.
@@ -21,7 +21,7 @@ pub async fn start() -> Service {
     let service = match tokio::time::timeout(START_TIMEOUT, service).await {
         Ok(Ok(service)) => service,
         _ => {
-            log("the alert service did not start in time");
+            warning!("alerts-missing", "The alert service did not start in time");
             Service::Missing
         }
     };
@@ -30,7 +30,7 @@ pub async fn start() -> Service {
             // Answered once the service has decided.
             let _ = dismiss(Vec::new()).await;
         }
-        Service::Missing => log("the alert service could not be started"),
+        Service::Missing => warning!("alerts-missing", "The alert service could not be started"),
         Service::NotCosmic => {}
     }
     service

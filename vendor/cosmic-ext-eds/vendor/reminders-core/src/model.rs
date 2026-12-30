@@ -16,7 +16,7 @@ pub const ON_THE_DAY: i32 = -9 * 60;
 /// And the one that alerts at 9:00 the day before.
 pub const DAY_BEFORE: i32 = 15 * 60;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Due {
     Date(NaiveDate),
     DateTime(NaiveDateTime),
@@ -63,7 +63,7 @@ impl Due {
 }
 
 /// The STATUS of a task as its file says. `Completed` goes with `Task::done`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Status {
     #[default]
     NeedsAction,
@@ -95,7 +95,7 @@ impl Status {
 
 /// The zone a due time was written in. The task's `due` is that time converted to local time for display;
 /// while `due` still equals `local`, the file gets `value` and `tzid` back unchanged.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DueZone {
     /// The TZID parameter; "UTC" for a time written with a `Z`.
     pub tzid: String,
@@ -105,7 +105,18 @@ pub struct DueZone {
     pub local: NaiveDateTime,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum Priority {
     #[default]
     None,
@@ -146,7 +157,7 @@ impl Priority {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Task {
     pub uid: String,
     /// The list that holds the task. Set by the store; not part of the file.
@@ -360,51 +371,12 @@ mod tests {
     }
 
     #[test]
-    fn a_dates_morning_alerts_become_those_of_a_time() {
-        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
-        let timed = Due::DateTime(date.and_hms_opt(14, 0, 0).unwrap());
-        for (of_date, of_time) in [(ON_THE_DAY, 0), (DAY_BEFORE, 1440)] {
-            let mut t = Task::new("x");
-            t.set_due(Some(Due::Date(date)));
-            t.choose_notify(Some(of_date));
-            t.set_due(Some(timed));
-            assert_eq!(t.notify, Some(of_time));
-        }
-    }
-
-    #[test]
-    fn priority_ranges() {
-        assert_eq!(Priority::from_ical(1), Priority::High);
-        assert_eq!(Priority::from_ical(3), Priority::High);
-        assert_eq!(Priority::from_ical(4), Priority::High);
-        assert_eq!(Priority::from_ical(5), Priority::Medium);
-        assert_eq!(Priority::from_ical(6), Priority::Low);
-        assert_eq!(Priority::from_ical(7), Priority::Low);
-        assert_eq!(Priority::from_ical(9), Priority::Low);
-        assert_eq!(Priority::from_ical(0), Priority::None);
-        assert_eq!(Priority::High.to_ical(), Some(1));
-        assert_eq!(Priority::Medium.to_ical(), Some(5));
-        assert_eq!(Priority::Low.to_ical(), Some(9));
-        assert_eq!(Priority::None.to_ical(), None);
-    }
-
-    #[test]
     fn a_date_is_overdue_only_after_its_day() {
         let now = at(2026, 12, 21, 15);
         assert!(!Due::Date(now.date()).is_overdue(now));
         assert!(Due::Date(now.date().pred_opt().unwrap()).is_overdue(now));
         assert!(Due::DateTime(at(2026, 12, 21, 9)).is_overdue(now));
         assert!(!Due::DateTime(at(2026, 12, 21, 18)).is_overdue(now));
-    }
-
-    #[test]
-    fn completing_a_repeating_task_moves_its_due() {
-        let mut t = Task::new("Water plants");
-        t.due = Some(Due::DateTime(at(2026, 12, 21, 14)));
-        t.repeat = Some(Repeat::every(Freq::Daily, 2));
-        assert!(!t.complete(Utc::now()));
-        assert!(!t.done);
-        assert_eq!(t.due, Some(Due::DateTime(at(2026, 12, 23, 14))));
     }
 
     #[test]
@@ -436,29 +408,6 @@ mod tests {
         assert_eq!(seen, ["2027-02-28", "2027-03-31", "2027-04-30"]);
     }
 
-    #[test]
-    fn completing_a_plain_task_finishes_it() {
-        let mut t = Task::new("Pay rent");
-        let now = Utc::now();
-        assert!(t.complete(now));
-        assert!(t.done);
-        assert_eq!(t.completed, Some(now));
-        t.reopen();
-        assert!(!t.done && t.completed.is_none());
-    }
-
-    #[test]
-    fn a_repeat_without_a_due_date_finishes_normally() {
-        let mut t = Task::new("x");
-        t.repeat = Some(Repeat::every(Freq::Daily, 1));
-        assert!(t.complete(Utc::now()));
-    }
-
-    #[test]
-    fn uids_differ() {
-        assert_ne!(new_uid(), new_uid());
-    }
-
     fn timed(h: u32) -> Option<Due> {
         Some(Due::DateTime(at(2027, 3, 8, h)))
     }
@@ -474,34 +423,11 @@ mod tests {
         assert_eq!(t.notify, None);
         t.set_due(timed(9));
         assert_eq!(t.notify, Some(0));
-    }
-
-    #[test]
-    fn a_chosen_notify_time_is_kept_when_the_time_changes() {
-        let mut t = Task::new("a");
-        t.set_due(timed(9));
-        t.choose_notify(Some(15));
-        t.set_due(timed(10));
-        assert_eq!(t.notify, Some(15));
-    }
-
-    #[test]
-    fn notify_turned_off_by_hand_stays_off_through_new_times_and_a_saved_file() {
-        let mut t = Task::new("a");
-        t.set_due(timed(9));
+        // Turned off by hand, it stays off.
         t.choose_notify(None);
+        t.set_due(day());
         t.set_due(timed(10));
         assert_eq!(t.notify, None);
-        t.set_due(day());
-        let mut again = ical::parse_todo(&ical::write_todo(&t)).unwrap();
-        again.set_due(timed(11));
-        assert_eq!(again.notify, None);
-        // Choosing a time again undoes it.
-        again.choose_notify(Some(5));
-        again.choose_notify(Some(0));
-        again.set_due(day());
-        again.set_due(timed(12));
-        assert_eq!(again.notify, Some(0));
     }
 
     const NEW_YORK: chrono_tz::Tz = chrono_tz::America::New_York;
@@ -590,31 +516,6 @@ mod tests {
     }
 
     #[test]
-    fn a_start_of_its_own_stays_unless_the_due_moves_before_it_or_changes_kind() {
-        let text = "DTSTART:20270308T090000\r\nDUE:20270310T170000\r\n";
-        let mut t = read(text);
-        t.set_due(Some(Due::DateTime(at(2027, 3, 9, 17))));
-        assert_eq!(lines(&t, &["DTSTART"]), ["DTSTART:20270308T090000"]);
-        t.set_due(Some(Due::DateTime(at(2027, 3, 7, 17))));
-        assert_eq!(lines(&t, &["DTSTART"]), ["DTSTART:20270307T170000"]);
-        let mut t = read(text);
-        let last = NaiveDate::from_ymd_opt(2027, 3, 10).unwrap();
-        t.set_due(Some(Due::Date(last)));
-        assert_eq!(lines(&t, &["DTSTART"]), ["DTSTART;VALUE=DATE:20270310"]);
-    }
-
-    #[test]
-    fn a_start_at_the_same_clock_time_in_another_zone_is_kept() {
-        let t = read(
-            "DTSTART;TZID=Europe/Berlin:20270308T090000\r\nDUE;TZID=America/New_York:20270308T090000\r\n",
-        );
-        assert_eq!(
-            lines(&t, &["DTSTART"]),
-            ["DTSTART;TZID=Europe/Berlin:20270308T090000"]
-        );
-    }
-
-    #[test]
     fn a_new_due_day_is_the_day_a_monthly_task_keeps() {
         let mut t = Task::new("Rent");
         let on = |m, d| Some(Due::Date(NaiveDate::from_ymd_opt(2027, m, d).unwrap()));
@@ -636,58 +537,5 @@ mod tests {
         assert_eq!(lines(&t, &["PRIORITY"]), ["PRIORITY:9"]);
         t.priority = Priority::None;
         assert!(lines(&t, &["PRIORITY"]).is_empty());
-    }
-
-    #[test]
-    fn a_due_replaces_a_duration() {
-        let mut t = read("DTSTART:20270308T090000\r\nDURATION:PT1H\r\n");
-        assert_eq!(lines(&t, &["DURATION"]), ["DURATION:PT1H"]);
-        t.set_due(Some(Due::DateTime(at(2027, 3, 8, 12))));
-        assert_eq!(lines(&t, &["DURATION", "DUE"]), ["DUE:20270308T120000"]);
-    }
-
-    #[test]
-    fn losing_the_time_drops_an_alert_at_due_time_but_not_one_set_before_it() {
-        let mut t = Task::new("a");
-        t.set_due(timed(9));
-        t.set_due(day());
-        assert_eq!(t.notify, None);
-        t.set_due(timed(9));
-        t.choose_notify(Some(1440));
-        t.set_due(day());
-        assert_eq!(t.notify, Some(1440));
-    }
-
-    #[test]
-    fn a_series_is_read_in_the_zone_its_time_was_written_in() {
-        let day = |m, d, h| {
-            NaiveDate::from_ymd_opt(2027, m, d)
-                .unwrap()
-                .and_hms_opt(h, 0, 0)
-                .unwrap()
-        };
-        let mut t = Task::new("x");
-        assert_eq!(t.series_start(NEW_YORK), None);
-        t.due = Some(Due::DateTime(day(1, 4, 20)));
-        assert_eq!(
-            t.series_start(NEW_YORK),
-            Some((day(1, 4, 0).date(), NEW_YORK))
-        );
-        // Written as Tuesday 2 AM in Berlin, shown as Monday evening.
-        t.due_zone = Some(DueZone {
-            tzid: "Europe/Berlin".into(),
-            value: day(1, 5, 2),
-            local: day(1, 4, 20),
-        });
-        assert_eq!(
-            t.series_start(NEW_YORK),
-            Some((day(1, 5, 0).date(), chrono_tz::Europe::Berlin))
-        );
-        // A due moved since is this computer's time again.
-        t.due = Some(Due::DateTime(day(1, 6, 20)));
-        assert_eq!(
-            t.series_start(NEW_YORK),
-            Some((day(1, 6, 0).date(), NEW_YORK))
-        );
     }
 }

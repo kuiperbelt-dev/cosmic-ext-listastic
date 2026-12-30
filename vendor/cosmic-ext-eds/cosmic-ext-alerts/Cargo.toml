@@ -1,6 +1,6 @@
 [package]
 name = "cosmic-ext-alerts"
-version = "0.1.1"
+version = "0.1.3"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
@@ -14,6 +14,8 @@ rig = ["eds-calendar/rig"]
 eds-calendar = { path = "../eds-calendar" }
 # Takes along the login item of the earlier ID, see vendor/README.md.
 cosmic-ext-new-id = { path = "../vendor/cosmic-ext-parts/new-id" }
+# Lines for the system log.
+cosmic-ext-log = { path = "../vendor/cosmic-ext-parts/log" }
 # Listastic's kept fields and followed series, see vendor/README.md.
 reminders-core = { path = "../vendor/reminders-core" }
 async-channel = "2"

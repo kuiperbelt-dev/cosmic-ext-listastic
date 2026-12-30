@@ -1,5 +1,18 @@
 # Listastic changelog
 
+## 0.2.0 (2026-12-30)
+
+- Security: a reminder in a shared list could make the calendar service send a file of your computer to the server
+  when you changed it (CVE-2026-110777 in Evolution Data Server). Listastic leaves such attachments out.
+- Buttons and spacing follow the density set in COSMIC.
+- The search button at the top of a narrow window is shown whole.
+- Today, Tomorrow, Next week and Undo after a repeating reminder are buttons.
+- Drag a reminder into a Jotmark note, or copy it (Ctrl+C) and paste it there: it becomes a live card, with a check box and due date
+  that work while Listastic is open.
+- Other apps can list your reminders and add one. A message says so, with Undo.
+- A shared reminder with a senseless repeat rule no longer stops the app when you check it off.
+- + Section and Sign in in the sidebar are buttons.
+
 ## 0.1.3 (2026-12-28)
 
 - **+ New** is at the top of the list now.

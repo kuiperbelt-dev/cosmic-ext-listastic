@@ -7,6 +7,8 @@ pub enum Trouble {
     Full,
     /// The account is not allowed to do it.
     Denied,
+    /// A calendar or list is not on the server any more, or not shared with this account.
+    Gone,
     Other,
 }
 
@@ -28,6 +30,8 @@ pub fn trouble(message: &str) -> Trouble {
         Trouble::Full
     } else if codes.contains(&403) || said(&["permission denied", "forbidden"]) {
         Trouble::Denied
+    } else if codes.iter().any(|c| matches!(c, 404 | 410)) {
+        Trouble::Gone
     } else {
         Trouble::Other
     }

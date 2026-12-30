@@ -4,6 +4,9 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, Utc, Weekda
 
 use crate::model::Due;
 
+/// A rule that skips more days, weeks, months or years than this is not worked out.
+const MOST_APART: u32 = 1000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Freq {
     Daily,
@@ -23,7 +26,7 @@ impl Freq {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Repeat {
     rrule: String,
 }
@@ -183,6 +186,7 @@ impl Repeat {
             .map(|v| v.parse::<i32>().is_ok_and(|n| n != 0 && n.abs() <= 31))
             .unwrap_or(true);
         keys_known
+            && self.interval() <= MOST_APART
             && by_month_day
             && match self.freq() {
                 Some(Freq::Daily | Freq::Yearly) => day.is_none() && month_day.is_none(),
@@ -361,19 +365,6 @@ mod tests {
     }
 
     #[test]
-    fn rrule_text() {
-        assert_eq!(Repeat::every(Freq::Weekly, 1).rrule(), "FREQ=WEEKLY");
-        assert_eq!(
-            Repeat::every(Freq::Yearly, 2).rrule(),
-            "FREQ=YEARLY;INTERVAL=2"
-        );
-        assert_eq!(
-            Repeat::weekdays().rrule(),
-            "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
-        );
-    }
-
-    #[test]
     fn next_dates() {
         let r = |s: &str, from: NaiveDate| {
             Repeat::from_rrule(s)
@@ -403,26 +394,6 @@ mod tests {
         assert_eq!(
             r("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE", d(2026, 12, 23)),
             d(2027, 1, 4)
-        );
-    }
-
-    #[test]
-    fn the_time_of_day_is_kept() {
-        let t = d(2026, 12, 21).and_hms_opt(18, 30, 0).unwrap();
-        let next = Repeat::every(Freq::Daily, 1)
-            .advance(Due::DateTime(t), None)
-            .unwrap();
-        assert_eq!(
-            next.due,
-            Due::DateTime(d(2026, 12, 22).and_hms_opt(18, 30, 0).unwrap())
-        );
-    }
-
-    #[test]
-    fn an_unknown_rule_has_no_next() {
-        assert_eq!(
-            Repeat::from_rrule("FREQ=HOURLY").advance(Due::Date(d(2026, 1, 1)), None),
-            None
         );
     }
 

@@ -163,10 +163,21 @@ says so and leaves the window open; a completed reminder stays completed.
   for that to be settled.
 - When nothing shows alerts, one line says why.
 
-## Copy
+## Reminders in other apps
 
-`Ctrl+C` in the list, and the Edit and row menus, put the reminder on the clipboard as a VTODO and as text: the
-title and due on one line, then the notes (`src/copy.rs`).
+While the window runs, Listastic owns its reminders for other apps (`vendor/scrap-core`, format in its
+`docs/FORMAT.md`): it answers on the session bus as `<app id>.Scrap` for looking and `<app id>.ScrapActions`
+for changes, under the old ID too. A link is `scrap://<app id>/<UID>`, so it outlives edits and moves.
+
+- A card has a check box, the due as a date and time that can be picked, the list and the notes. A day stays a day;
+  a time keeps its zone. A repeating reminder's controls name the date they are for.
+- `List` gives open reminders first, the soonest due first.
+- `Add` takes one VTODO or plain text into the default list, and gives the link once the store has it.
+- `Remove` deletes as the Delete key does: into Recently deleted, and the window offers Undo.
+- Changes from outside go the way the window's own go, with Undo, and not into read-only lists.
+
+`src/scrap.rs` builds cards and clipboard formats and serves the bus; it asks the window, which answers in
+`src/app/scrap.rs`. `Msg::CopySelected` puts the selected reminder on the clipboard as a card, VTODO and text (Ctrl+C in the list, and the Edit menu). `tests/scrap.rs` checks this over a private bus.
 
 ## Command line (Sextant's quick add)
 

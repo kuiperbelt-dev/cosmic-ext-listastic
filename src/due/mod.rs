@@ -1,6 +1,7 @@
 //! The Due window: what a click on a reminder's alert opens (`--show-due`). It is a window of its own, so it
 //! appears whether or not the main window is open.
 
+use cosmic_ext_log::{debug, error, warning};
 use std::time::Duration;
 
 use chrono::NaiveDateTime;
@@ -15,7 +16,7 @@ use reminders_core::due::{self, Snooze};
 use reminders_core::{Task as Reminder, TaskList};
 
 use crate::alerts::{self, Target};
-use crate::app::{Flags, log, open_store_strict};
+use crate::app::{Flags, open_store_strict};
 use crate::fl;
 use crate::keys::{self, Command, Group};
 use crate::worker::{self, Snapshot, What, Worker};
@@ -102,14 +103,15 @@ impl DueApp {
                 let (worker, answers) = Worker::start(opened.store);
                 worker::publish(answers);
                 self.worker = Some(worker);
-                log(&format!(
+                debug!(
+                    "due-window",
                     "due window: {} of {} reminders are open",
                     self.rows.len(),
                     self.flags.wanted.len()
-                ));
+                );
             }
             Err(e) => {
-                log(&e);
+                warning!("store-failed", "The reminders could not be opened: {e}");
                 self.unreachable = true;
             }
         }
@@ -344,10 +346,11 @@ impl Application for DueApp {
                 if let Err(e) = std::env::current_exe()
                     .and_then(|p| std::process::Command::new(p).spawn().map(|_| ()))
                 {
-                    log(&format!(
-                        "the main window could not be opened: {:?}",
+                    error!(
+                        "open-failed",
+                        "The main window could not be opened: {:?}",
                         e.kind()
-                    ));
+                    );
                     return Task::none();
                 }
                 return self.close();
@@ -361,7 +364,7 @@ impl Application for DueApp {
                     return Task::none();
                 };
                 if let Err(e) = &done.result {
-                    log(&format!("a reminder could not be completed: {e}"));
+                    error!("write-failed", "A reminder could not be completed: {e}");
                     return self.failed(fl!("due-done-failed"));
                 }
                 let Some(list) = self
@@ -375,7 +378,7 @@ impl Application for DueApp {
                 // The reminder is done either way; a service that does not answer only keeps its own note.
                 return cosmic::task::future(async move {
                     if let Err(e) = alerts::dismiss(vec![(list, uid.clone())]).await {
-                        log(&format!("the alert was not dismissed: {e}"));
+                        warning!("dismiss-failed", "The alert was not dismissed: {e}");
                     }
                     Message::Dismissed(uid)
                 });
@@ -383,7 +386,7 @@ impl Application for DueApp {
             Message::Dismissed(uid) => return self.finished(&uid),
             Message::Snoozed(uid, Ok(())) => return self.finished(&uid),
             Message::Snoozed(_, Err(e)) => {
-                log(&format!("snooze failed: {e}"));
+                error!("snooze-failed", "A reminder was not snoozed: {e}");
                 return self.failed(fl!("due-snooze-failed"));
             }
             Message::PickLeft => {

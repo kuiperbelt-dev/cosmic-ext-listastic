@@ -18,9 +18,9 @@ use std::time::{Duration, Instant};
 
 use crate::asker::{self, Asker};
 use crate::ffi::*;
-use crate::log;
 use crate::lookup::{self, Shown};
 use crate::reminder::{Filters, Identity, Kind, RawReminder, Reminder, Verdict, verdict};
+use cosmic_ext_log::{debug, warning};
 
 mod held;
 
@@ -114,18 +114,23 @@ const HANDLED_FOR: Duration = Duration::from_secs(60);
 const OPENS_WITHIN: Duration = Duration::from_secs(45);
 const OPEN_CHECK_MS: c_uint = 200;
 
-/// A dismissed reminder whose calendar is not open yet. The watcher would open it with its own lock held, and
-/// no reminder could be shown or dealt with until that ends, 30 s later at worst.
+/// A dismissed reminder whose calendar is not open yet, or whose event or task is being read. The watcher would open
+/// the calendar with its own lock held, and no reminder could be shown or dealt with until that ends, 30 s later at
+/// worst.
 struct Dismissal {
     /// Ours to free.
     rd: *mut EReminderData,
     id: Identity,
     trigger: i64,
     since: Instant,
+    /// Whether EDS was asked for the parts of its event or task.
+    asked: bool,
 }
 
 struct State {
     registry: *mut ESourceRegistry,
+    /// The registry could not be read, and the log was told.
+    registry_missing: bool,
     watcher: *mut EReminderWatcher,
     /// Whether snooze and dismiss are carried out, or held until the watcher has read its lists.
     ready: bool,
@@ -181,6 +186,7 @@ fn run(reports: Sender<Report>, commands: Receiver<Command>) {
         let schema = CString::new("org.gnome.evolution-data-server.calendar").unwrap();
         let state = State {
             registry: std::ptr::null_mut(),
+            registry_missing: false,
             watcher: std::ptr::null_mut(),
             ready: true,
             ready_id: 0,
@@ -248,7 +254,10 @@ fn run_command(cmd: Command) {
     if !can_wait || with_state(|s| s.ready).unwrap_or(true) {
         return carry_out(cmd);
     }
-    log("a snooze or dismiss waits for the reminders to be read");
+    debug!(
+        "waiting",
+        "a snooze or dismiss waits for the reminders to be read"
+    );
     with_state(|s| {
         // Those of apps that were refused in the meantime.
         s.held.retain(|c| match c {
@@ -318,7 +327,7 @@ fn carry_out(cmd: Command) {
             let done = asker::step(asker.as_ref(), || {
                 let n;
                 (n, matched) = snooze_matching(&which, until);
-                log(&format!("snoozed {n} until +{}s", until - now()));
+                debug!("snoozed", "snoozed {n} until +{}s", until - now());
                 n
             });
             if done {
@@ -330,7 +339,7 @@ fn carry_out(cmd: Command) {
             let done = asker::step(asker.as_ref(), || {
                 let n;
                 (n, matched) = dismiss_matching(&which);
-                log(&format!("dismissed {n}"));
+                debug!("dismissed", "dismissed {n}");
                 n
             });
             if done {
@@ -346,7 +355,7 @@ fn carry_out(cmd: Command) {
                 .filter(|(r, snoozed)| verdict(r, *snoozed, f, t) == Verdict::Show)
                 .map(|(r, _)| r)
                 .collect();
-            log(&format!("kept reminders: {} to show", show.len()));
+            debug!("kept-due", "kept reminders: {} to show", show.len());
             if !show.is_empty() {
                 report(Report::Triggered(show));
             }
@@ -393,7 +402,7 @@ fn enable(alerting: Alerting) {
                     dismiss_unopened(s);
                     g_object_unref(s.watcher.cast());
                     s.watcher = std::ptr::null_mut();
-                    log("watcher off");
+                    debug!("watcher", "watcher off");
                 }
                 return None;
             }
@@ -405,9 +414,18 @@ fn enable(alerting: Alerting) {
                 let mut err: *mut GError = std::ptr::null_mut();
                 s.registry = e_source_registry_new_sync(std::ptr::null_mut(), &mut err);
                 if s.registry.is_null() {
-                    log(&format!("no source registry: {}", error_code(err)));
+                    let code = error_code(err);
+                    if !std::mem::replace(&mut s.registry_missing, true) {
+                        warning!(
+                            "registry-failed",
+                            "The list of calendars cannot be read: {code}"
+                        );
+                    }
                     return Some(Report::NoRegistry);
                 }
+            }
+            if std::mem::replace(&mut s.registry_missing, false) {
+                cosmic_ext_log::info!("registry-recovered", "The list of calendars is read again");
             }
             s.watcher = e_reminder_watcher_new(s.registry);
             let signal = CString::new("triggered").unwrap();
@@ -442,7 +460,7 @@ fn enable(alerting: Alerting) {
             // The watcher reads its lists in an idle callback it added when it was made. Callbacks of one
             // priority run in the order they were added, so this one runs right after it.
             s.ready_id = g_idle_add(ready_cb, std::ptr::null_mut());
-            log("watcher on");
+            debug!("watcher", "watcher on");
             None
         }
     })
@@ -578,11 +596,18 @@ unsafe extern "C" fn triggered_cb(
             None => unreadable += 1,
         }
     }
-    log(&format!(
+    debug!(
+        "triggered",
         "triggered: {}, {unreadable} unreadable, snoozed={}",
         batch.len(),
         snoozed != 0
-    ));
+    );
+    if unreadable > 0 {
+        warning!(
+            "reminder-unreadable",
+            "{unreadable} reminder(s) could not be read"
+        );
+    }
     if snoozed == 0 {
         return present(batch, false);
     }
@@ -606,7 +631,10 @@ pub fn present(reminders: Vec<Reminder>, snoozed: bool) {
             .iter()
             .any(|(id, due, at)| *id == r.id && *due == r.trigger && at.elapsed() < HANDLED_FOR)
         {
-            log("a triggered reminder was dealt with already");
+            debug!(
+                "already-handled",
+                "a triggered reminder was dealt with already"
+            );
             continue;
         }
         match verdict(&r, snoozed, f, t) {
@@ -614,11 +642,12 @@ pub fn present(reminders: Vec<Reminder>, snoozed: bool) {
             Verdict::Drop => drop_ids.push(r.id),
         }
     }
-    log(&format!(
+    debug!(
+        "filtered",
         "{} to show, {} dropped",
         show.len(),
         drop_ids.len()
-    ));
+    );
     if !drop_ids.is_empty() {
         dismiss_matching(&Which::Reminders(drop_ids));
     }

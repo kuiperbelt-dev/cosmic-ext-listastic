@@ -19,6 +19,7 @@ mod settings;
 mod signin;
 mod snoozed;
 
+use cosmic_ext_log::{debug, error, info, warning};
 use eds::Alerting;
 use eds_calendar::{clock, health};
 use std::collections::HashSet;
@@ -39,9 +40,32 @@ const RECHECK: Duration = Duration::from_secs(30);
 /// Cards waiting for a notification daemon, at most.
 const MAX_PENDING: usize = 64;
 
-/// One timestamped log line on stderr (the journal under systemd). Never titles or names.
-pub fn log(msg: &str) {
-    say!("{} cosmic-ext-alerts: {msg}", eds_calendar::clock());
+/// Passes a line of `eds-calendar` to the system log.
+pub fn library_line(level: eds_calendar::Level, kind: &'static str, text: &str) {
+    use cosmic_ext_log::Level;
+    let level = match level {
+        eds_calendar::Level::Error => Level::Error,
+        eds_calendar::Level::Warning => Level::Warning,
+        eds_calendar::Level::Info => Level::Info,
+        eds_calendar::Level::Debug => Level::Debug,
+    };
+    cosmic_ext_log::line(level, kind, format_args!("{text}"));
+}
+
+/// A fault that lasts, so that it is said when it begins and when it ends.
+#[derive(Default)]
+pub struct Spell(bool);
+
+impl Spell {
+    /// True when the fault begins here.
+    pub fn begins(&mut self) -> bool {
+        !std::mem::replace(&mut self.0, true)
+    }
+
+    /// True when the fault ends here.
+    pub fn ends(&mut self) -> bool {
+        std::mem::replace(&mut self.0, false)
+    }
 }
 
 fn home_dir(var: &str, fallback: &str) -> PathBuf {
@@ -72,6 +96,7 @@ struct Control {
     daemon: Option<String>,
     ean: Option<String>,
     ean_stopped: bool,
+    override_failed: Spell,
     alerting: Alerting,
     config_home: PathBuf,
     paths: Paths,
@@ -104,14 +129,30 @@ impl Control {
             // The apps say that Evolution alerts.
             plan.ask = true;
         }
-        if let Err(e) = self.paths.apply(&plan) {
-            log(&format!("autostart override: {:?}", e.kind()));
+        match self.paths.apply(&plan) {
+            Err(e) => {
+                if self.override_failed.begins() {
+                    warning!(
+                        "override-failed",
+                        "The autostart override could not be changed: {:?}",
+                        e.kind()
+                    );
+                }
+            }
+            Ok(()) => {
+                if self.override_failed.ends() {
+                    info!(
+                        "override-recovered",
+                        "The autostart override is as it should be"
+                    );
+                }
+            }
         }
         if plan.write_override {
-            log("autostart override written");
+            debug!("override-written", "autostart override written");
         }
         if plan.remove_override {
-            log("autostart override removed");
+            debug!("override-removed", "autostart override removed");
         }
         let mut next = if plan.alert {
             Alerting::On
@@ -125,20 +166,24 @@ impl Control {
             match self.bus.stop_ean() {
                 Ok(pid) => {
                     next = Alerting::Soon;
-                    log(&format!("stopped evolution-alarm-notify (pid {pid})"));
+                    debug!("ean-stopped", "stopped evolution-alarm-notify (pid {pid})");
                 }
-                Err(e) => log(&format!("evolution-alarm-notify not stopped: {e}")),
+                Err(e) => warning!(
+                    "ean-stop-failed",
+                    "Evolution's notifier was not stopped: {e}"
+                ),
             }
         }
         if next != self.alerting {
             self.alerting = next;
             self.eds.send(eds::Command::Enable(next));
             self.kept.enable(next == Alerting::On, &self.replies);
-            log(&format!(
+            debug!(
+                "alerting",
                 "alerting={next:?} (override {:?}, eds notifier running={})",
                 found,
                 self.ean.is_some()
-            ));
+            );
         }
     }
 
@@ -158,14 +203,15 @@ impl Control {
         match self.bus.notify(replaces, &spec) {
             Ok(id) => {
                 self.cards.record(id, &spec);
-                log(&format!(
+                debug!(
+                    "card-posted",
                     "card {id} posted for {} reminder(s){}",
                     spec.members.len(),
                     if replaces != 0 { ", replacing" } else { "" }
-                ));
+                );
             }
             Err(e) => {
-                log(&format!("card not posted: {}", error_code(&e)));
+                warning!("card-failed", "A card was not shown: {}", error_code(&e));
                 self.wait(spec);
             }
         }
@@ -173,7 +219,10 @@ impl Control {
 
     fn wait(&mut self, spec: Spec) {
         if self.pending.len() >= MAX_PENDING {
-            log("card dropped: too many waiting for a notification daemon");
+            error!(
+                "card-dropped",
+                "A card was dropped: too many wait for a notification daemon"
+            );
             return;
         }
         self.pending.push(spec);
@@ -220,10 +269,11 @@ impl Control {
             }
             Event::Eds(eds::Report::Quit) => return false,
             Event::Bus(Signal::Owner { name, owner }) if name == NOTIFICATIONS => {
-                log(&format!(
+                debug!(
+                    "daemon-changed",
                     "notification daemon owner changed (present={})",
                     owner.is_some()
-                ));
+                );
                 self.daemon = owner;
                 self.cards.daemon_changed();
                 self.flush();
@@ -352,10 +402,14 @@ impl Control {
     fn sign_ins_due(&mut self) {
         let (cards, saved) = self.sign_ins.due(Instant::now());
         if let Err(e) = saved {
-            log(&format!("signed-out list not saved: {:?}", e.kind()));
+            error!(
+                "save-failed",
+                "The signed-out accounts could not be saved: {:?}",
+                e.kind()
+            );
         }
         for spec in cards {
-            log("an account is signed out");
+            info!("signed-out", "An account is signed out");
             self.post(spec);
         }
     }
@@ -430,7 +484,7 @@ fn holds(tasks: &[(String, String)]) -> impl Fn(&str, &str) -> bool {
 /// Follows the online accounts on a thread of its own.
 fn watch_accounts(tx: Sender<Event>) {
     let watch = health::watch(&eds_calendar::Config {
-        log: std::sync::Arc::new(|l| say!("{l}")),
+        log: std::sync::Arc::new(library_line),
         ..eds_calendar::Config::default()
     });
     std::thread::spawn(move || {
@@ -449,29 +503,39 @@ fn open(cmd: &[String]) {
     };
     match std::process::Command::new(program).args(args).spawn() {
         Ok(mut child) => {
-            log(&format!("opened {program}"));
+            debug!("app-opened", "opened {program}");
             std::thread::spawn(move || {
                 let _ = child.wait();
             });
         }
-        Err(e) => log(&format!("could not open {program}: {:?}", e.kind())),
+        Err(e) => error!("open-failed", "Could not open {program}: {:?}", e.kind()),
     }
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--version") {
+    // The login item's run, a version request and a start on another desktop are brief.
+    let arg = std::env::args().nth(1);
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+    let cosmic = handoff::is_cosmic(desktop.as_deref());
+    let brief = matches!(arg.as_deref(), Some("--version" | login::ARG)) || !cosmic;
+    let start = if brief {
+        cosmic_ext_log::start_quietly
+    } else {
+        cosmic_ext_log::start
+    };
+    start("cosmic-ext-alerts", env!("CARGO_PKG_VERSION"));
+    if arg.as_deref() == Some("--version") {
         answer!("cosmic-ext-alerts {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     let config_home = home_dir("XDG_CONFIG_HOME", ".config");
-    if std::env::args().nth(1).as_deref() == Some(login::ARG) {
+    if arg.as_deref() == Some(login::ARG) {
         login::at_login(&config_home);
         return;
     }
     // Only COSMIC: elsewhere EDS's own notifier alerts, and the service touches nothing.
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
-    if !handoff::is_cosmic(desktop.as_deref()) {
-        log("not a COSMIC session: exiting");
+    if !cosmic {
+        info!("not-cosmic", "Not a COSMIC session: exiting");
         return;
     }
     // A start by an app or the bus runs whatever the login item says; this only gives the item its new name.
@@ -480,7 +544,7 @@ fn main() {
     let bus = match Bus::session(call_tx) {
         Ok(b) => b,
         Err(e) => {
-            log(&format!("no session bus: {}", error_code(&e)));
+            error!("bus-failed", "No session bus: {}", error_code(&e));
             std::process::exit(1);
         }
     };
@@ -496,17 +560,25 @@ fn main() {
     match bus.claim() {
         Ok(true) => {}
         Ok(false) => {
-            log("another copy is running");
+            debug!("already-running", "another copy is running");
             return;
         }
         Err(e) => {
-            log(&format!("cannot take the service name: {}", error_code(&e)));
+            error!(
+                "name-failed",
+                "The service name cannot be taken: {}",
+                error_code(&e)
+            );
             std::process::exit(1);
         }
     }
     let (bus_tx, bus_rx) = channel();
     if let Err(e) = bus.listen(bus_tx) {
-        log(&format!("cannot listen on the bus: {}", error_code(&e)));
+        error!(
+            "bus-failed",
+            "The bus cannot be listened to: {}",
+            error_code(&e)
+        );
         std::process::exit(1);
     }
     let forward = tx.clone();
@@ -524,7 +596,11 @@ fn main() {
     if let Err(e) = kept_watch::watch_file(extras_path.clone(), move || {
         let _ = forward.send(Event::KeptFile);
     }) {
-        log(&format!("kept fields not watched: {:?}", e.kind()));
+        warning!(
+            "watch-failed",
+            "Changes to the reminder times kept here are not watched: {:?}",
+            e.kind()
+        );
     }
     let forward = tx.clone();
     let replies: kept_watch::Replies = std::sync::Arc::new(move |r| {
@@ -551,18 +627,20 @@ fn main() {
         cards: Cards::default(),
         pending: Vec::new(),
         ean_stopped: false,
+        override_failed: Spell::default(),
         alerting: Alerting::Off,
         paths: Paths::new(&config_home, &state_home),
         settings: Settings::load(&config_home, &clock::locale_from_env()),
         config_home,
     };
-    log(&format!(
-        "started (notification daemon present={})",
+    debug!(
+        "ready",
+        "ready (notification daemon present={})",
         control.daemon.is_some()
-    ));
+    );
     control.evaluate();
     control.run(events);
-    log("stopped");
+    debug!("stopped", "stopped");
 }
 
 #[cfg(test)]

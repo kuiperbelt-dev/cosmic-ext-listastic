@@ -87,11 +87,11 @@ def install_service():
     os.makedirs(stubs, exist_ok=True)
     script(f"{stubs}/cosmic-ext-listastic",
            f'echo "$@" >> {work}/opened\n'
-           f'WAYLAND_DISPLAY={sock} COSMIC_DISABLE_DIRECT_SCANOUT=1 LISTASTIC_DATA_DIR={work}/data/lists '
+           f'KUIPERBELT_LOG=stderr WAYLAND_DISPLAY={sock} COSMIC_DISABLE_DIRECT_SCANOUT=1 LISTASTIC_DATA_DIR={work}/data/lists '
            f'exec {BIN} "$@" >> {work}/due.log 2>&1\n')
     script(f"{rig}/bin/run-alerts",
            f"echo $$ > {rig}/pids/alerts\n"
-           f"export XDG_CURRENT_DESKTOP=COSMIC GSETTINGS_BACKEND=keyfile PATH={stubs}:/usr/bin:/bin\n"
+           f"export XDG_CURRENT_DESKTOP=COSMIC GSETTINGS_BACKEND=keyfile KUIPERBELT_LOG=stderr PATH={stubs}:/usr/bin:/bin\n"
            f"export LISTASTIC_DATA_DIR={work}/data/lists\n"
            f"exec {ALERTS} >> {work}/alerts.log 2>&1\n")
     open(f"{rig}/services/{SERVICE}.service", "w").write(f"[D-BUS Service]\nName={SERVICE}\nExec={rig}/bin/run-alerts\n")

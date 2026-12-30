@@ -355,7 +355,8 @@ def main():
     app_env = {"PATH": os.environ["PATH"], "HOME": f"{work}/home", "XDG_CONFIG_HOME": f"{work}/home/.config",
                "XDG_RUNTIME_DIR": os.environ["XDG_RUNTIME_DIR"], "WAYLAND_DISPLAY": sock,
                "DBUS_SESSION_BUS_ADDRESS": env["DBUS_SESSION_BUS_ADDRESS"], "COSMIC_DISABLE_DIRECT_SCANOUT": "1",
-               "LISTASTIC_DATA_DIR": data, "LISTASTIC_NOW": "2026-12-21T08:00", "LANG": "en_US.UTF-8"}
+               "LISTASTIC_DATA_DIR": data, "LISTASTIC_NOW": "2026-12-21T08:00", "LANG": "en_US.UTF-8",
+               "KUIPERBELT_LOG": "stderr"}
     open(f"{work}/app.log", "w").close()
     start_app(app_env, ptr)
 

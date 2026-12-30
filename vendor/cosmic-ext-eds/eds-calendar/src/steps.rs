@@ -21,7 +21,8 @@ use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use zbus::blocking::Proxy;
 
-use crate::client::{Error, step, stored_components};
+use crate::attach;
+use crate::client::{Error, stored_components};
 use crate::held::{
     etag, fetch, has_place, is_as_written, is_canceled, pause, same_but_dates, same_names,
     same_said, same_said_without_own, same_version, series_event, with_etag,
@@ -425,10 +426,7 @@ impl Over<'_> {
 
 pub(crate) fn create(cal: &Proxy<'_>, text: String, what: &str) -> Result<(), Error> {
     fault(what)?;
-    let _: Vec<String> = cal
-        .call("CreateObjects", &(vec![text], 0u32))
-        .map_err(|e| step(what, e))?;
-    Ok(())
+    attach::create(cal, text).map(drop).map_err(|e| e.of(what))
 }
 
 /// Removes the whole event, whatever is there.
@@ -448,12 +446,7 @@ pub(crate) fn remove_own(
 
 fn remove_flagged(cal: &Proxy<'_>, uid: &str, flags: u32) -> Result<(), Error> {
     fault("remove")?;
-    cal.call_method(
-        "RemoveObjects",
-        &(vec![(uid.to_string(), String::new())], "all", flags),
-    )
-    .map_err(|e| step("remove", e))?;
-    Ok(())
+    attach::remove(cal, uid, "", "all", flags).map_err(|e| e.of("remove"))
 }
 
 /// Carries out one step on `now`, what EDS holds of the event `uid`, with what [`Over::allow`] said.
@@ -469,9 +462,7 @@ fn carry_out(
         let text = version
             .as_deref()
             .map_or(text.to_string(), |v| with_etag(text, v));
-        cal.call_method("ModifyObjects", &(vec![text], kind, flags))
-            .map(drop)
-            .map_err(|e| step(what, e))
+        attach::modify(cal, &text, kind, flags).map_err(|e| e.of(what))
     };
     match one {
         Step::Day(text) => {
@@ -486,12 +477,7 @@ fn carry_out(
             fault("remove-moved")?;
             // Not "only-this": on a server's calendar EDS then takes the rule off the series, or
             // shuts out every day before this one.
-            cal.call_method(
-                "RemoveObjects",
-                &(vec![(uid.to_string(), rid.as_str())], "this", flags),
-            )
-            .map(drop)
-            .map_err(|e| step("remove-moved", e))
+            attach::remove(cal, uid, rid, "this", flags).map_err(|e| e.of("remove-moved"))
         }
         Step::Series(text) => {
             // Days written before it can have raised the number of the series as well.
@@ -569,11 +555,11 @@ fn run_from(
         while let Err(refused) = carry_out(cal, uid, &one, &now, over.allow(&now, mine)?) {
             let tried = AGAIN.len() - again.len() + 1;
             let numbers: Vec<_> = parts(&now).days.iter().map(|d| sequence(&d.text)).collect();
-            note(&format!(
-                "step {nth}, try {tried}: {refused}; held: SEQUENCE {} and {numbers:?}, version {}",
+            let line = format!(
+                "step {nth}, try {tried}: {refused}; held: SEQUENCE {} and {numbers:?}",
                 series_sequence(&now),
-                etag(&now).as_deref().unwrap_or("none"),
-            ));
+            );
+            note("write-retry", &line);
             let Some(wait) = again.next().filter(|_| is_refused(&refused)) else {
                 return Err(refused);
             };
