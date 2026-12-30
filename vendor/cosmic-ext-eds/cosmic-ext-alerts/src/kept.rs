@@ -15,7 +15,7 @@ use std::io;
 use std::path::PathBuf;
 
 use chrono::{Duration, NaiveDateTime, NaiveTime, TimeZone};
-use reminders_core::{Caps, Due, Extras, ical};
+use reminders_core::{Caps, Due, Extras, Task, ical};
 
 use crate::lookup::Shown;
 use crate::reminder::{Action, Identity, Kind, Reminder};
@@ -36,6 +36,20 @@ pub struct Item {
     pub notify: i32,
 }
 
+/// A task as its text has it, with nothing kept here; `None` for a text that is not a task's own row.
+pub fn parse<Z: TimeZone>(list: &str, uid: &str, text: &str, here: &Z) -> Option<Task> {
+    let mut t = ical::parse_todo_in(text, here).ok()?;
+    // A changed occurrence of a repeating task belongs to the series' own row.
+    if t.extra_props.iter().any(|p| p.name == "RECURRENCE-ID") {
+        return None;
+    }
+    t.list = list.to_string();
+    if t.uid.is_empty() {
+        t.uid = uid.to_string();
+    }
+    Some(t)
+}
+
 /// The reminders of one list, from the texts EDS holds and what is kept here: open tasks with a due date and
 /// a kept notify time, and the entries of the list's followed series. A task whose own text has an alarm is
 /// left to EDS's watcher.
@@ -49,17 +63,9 @@ pub fn items<Z: TimeZone>(
     let mut alarmed = BTreeSet::new();
     let mut tasks = Vec::new();
     for (uid, text) in todos {
-        let Ok(mut t) = ical::parse_todo_in(text, here) else {
+        let Some(mut t) = parse(list, uid, text, here) else {
             continue;
         };
-        // A changed occurrence of a repeating task belongs to the series' own row.
-        if t.extra_props.iter().any(|p| p.name == "RECURRENCE-ID") {
-            continue;
-        }
-        t.list = list.to_string();
-        if t.uid.is_empty() {
-            t.uid = uid.to_string();
-        }
         if text.lines().any(|l| l.trim_end() == "BEGIN:VALARM") {
             alarmed.insert(t.uid.clone());
         }

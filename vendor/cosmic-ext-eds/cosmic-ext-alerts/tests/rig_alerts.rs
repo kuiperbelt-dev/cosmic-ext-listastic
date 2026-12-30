@@ -874,6 +874,41 @@ fn a_kept_time_alerts_once_and_a_list_that_stores_notify_gets_no_second_card() {
 }
 
 #[test]
+fn a_kept_time_follows_the_uid_the_server_gives_while_only_the_service_runs() {
+    let rig = Rig::start();
+    let fake = Fake::start(&rig.bus);
+    let _service = Service::start(&rig);
+    // As Listastic leaves a reminder it made offline: our UID, and `made` beside the kept time.
+    let due = wall(20);
+    let task = listed(&rig, "Chores", &reminders_core::new_uid(), due, Some(0));
+    Extras::update(&extras_file(&rig), |x| {
+        x.strip_new(&task, &Caps::DATE_ONLY);
+    })
+    .unwrap();
+    add_dated(&rig, "Chores", &task.uid, due.date(), "");
+    let waiting = extras_file(&rig).with_extension("waiting");
+    wait_for("the reminder to be noted", Duration::from_secs(10), || {
+        waiting.exists()
+    });
+
+    // What the server's answer does to the list: the same task under another UID.
+    let chores = source(&rig, "Chores");
+    let ics = rig.client().read_tasks(&chores).unwrap().todos;
+    let ics = ics.into_iter().find(|t| t.uid == task.uid).unwrap().ics;
+    rig.client()
+        .create_task(
+            &chores,
+            &ics.replace(&format!("UID:{}", task.uid), "UID:server-1"),
+        )
+        .unwrap();
+    rig.client().remove_task(&chores, &task.uid).unwrap();
+
+    let card = fake.next(Duration::from_secs(40));
+    assert_eq!(card.summary, task.title);
+    assert!(Local::now().naive_local() >= due, "it rang early");
+}
+
+#[test]
 fn a_task_changed_on_either_side_moves_or_cancels_its_kept_alarm() {
     let rig = Rig::start();
     let fake = Fake::start(&rig.bus);

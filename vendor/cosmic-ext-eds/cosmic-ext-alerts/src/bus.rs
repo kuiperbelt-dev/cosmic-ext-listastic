@@ -17,6 +17,7 @@ use zbus::{MatchRule, fdo::RequestNameFlags, fdo::RequestNameReply};
 
 use crate::asker::{self, Asker};
 use crate::cards::Spec;
+use crate::fl;
 use crate::handoff::{EAN_NAME, is_ean};
 use crate::settings::{APP_ID, OLD_APP_ID};
 use eds_calendar::alerts::ADDRESSES;
@@ -264,9 +265,9 @@ impl Bus {
         let id = crate::cards::desktop_id(spec.app, &data_dirs());
         hints.insert("desktop-entry", Value::from(id));
         let app_name = if spec.app == crate::cards::CALENDAR_APP {
-            "Calendar"
+            fl!("app-calendar")
         } else {
-            crate::cards::LISTASTIC_NAME
+            crate::cards::LISTASTIC_NAME.to_string()
         };
         let reply = self.conn.call_method(
             Some(NOTIFICATIONS),

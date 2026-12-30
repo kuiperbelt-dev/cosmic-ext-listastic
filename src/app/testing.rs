@@ -25,6 +25,7 @@ pub fn demo() -> (tempfile::TempDir, App) {
         slow_store_ms: None,
         fail_store: false,
         quick: None,
+        ask: None,
     };
     (home, App::init(Core::default(), flags).0)
 }

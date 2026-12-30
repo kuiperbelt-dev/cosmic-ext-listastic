@@ -25,21 +25,61 @@ pub struct Flags {
     pub fail_store: bool,
     /// Open quick add with this text filled in.
     pub quick: Option<String>,
+    /// A reminder or a search to show.
+    pub ask: Option<Ask>,
 }
 
-/// The app takes no command from a second launch; it only raises the running window.
-#[derive(Clone, Debug)]
-pub struct NoCommand;
+/// What a second launch hands to the window that is open. Without one it only raises the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// The reminder a search result stands for, see [`crate::searching::result_id`].
+    Reminder(String),
+    /// Show the search with these words.
+    Search(Vec<String>),
+}
 
-impl std::fmt::Display for NoCommand {
+impl Ask {
+    const REMINDER: &str = "open-reminder";
+    const SEARCH: &str = "search";
+
+    pub fn args(&self) -> &[String] {
+        match self {
+            Ask::Reminder(id) => std::slice::from_ref(id),
+            Ask::Search(words) => words,
+        }
+    }
+
+    /// From a command line or the bus: the action's name and what follows it.
+    pub fn read(action: &str, args: &[String]) -> Option<Ask> {
+        match (action, args) {
+            (Ask::REMINDER, [id]) => Some(Ask::Reminder(id.clone())),
+            (Ask::SEARCH, words) => Some(Ask::Search(words.to_vec())),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Ask {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("none")
+        f.write_str(match self {
+            Ask::Reminder(_) => Ask::REMINDER,
+            Ask::Search(_) => Ask::SEARCH,
+        })
     }
 }
 
 impl cosmic::app::CosmicFlags for Flags {
-    type SubCommand = NoCommand;
+    type SubCommand = Ask;
     type Args = Vec<String>;
+
+    fn action(&self) -> Option<&Ask> {
+        self.ask.as_ref()
+    }
+
+    fn args(&self) -> Vec<&str> {
+        let args = self.ask.as_ref().map(Ask::args).unwrap_or_default();
+        args.iter().map(String::as_str).collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

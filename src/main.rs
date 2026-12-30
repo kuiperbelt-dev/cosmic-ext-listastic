@@ -4,12 +4,14 @@
 mod say;
 
 use cosmic::iced::Size;
-use cosmic_ext_listastic::app::{App, DEFAULT_SIZE, Flags};
+use cosmic_ext_listastic::app::{App, Ask, DEFAULT_SIZE, Flags};
 use cosmic_ext_listastic::due;
 
 const USAGE: &str = "usage: cosmic-ext-listastic [--demo | --files] [--quick TEXT]
        cosmic-ext-listastic [--files] --add TEXT | --preview TEXT | --today | --done UID
        cosmic-ext-listastic [--demo | --files] --show-due SOURCE UID [SOURCE UID]...
+       cosmic-ext-listastic [--demo | --files] open-reminder ID | search WORD...
+       cosmic-ext-listastic search-provider
        cosmic-ext-listastic --version | --help";
 
 /// Names the program in the log. A version or help request, a command line task and the window of
@@ -41,6 +43,10 @@ fn start_log() {
 
 fn main() {
     start_log();
+    // Answering searches writes nothing, so it comes before anything that takes folders along.
+    if std::env::args_os().skip(1).eq(["search-provider"]) {
+        std::process::exit(cosmic_ext_listastic::searching::run());
+    }
     cosmic_ext_listastic::take_over();
     let args: Vec<String> = match std::env::args_os()
         .skip(1)
@@ -79,6 +85,15 @@ fn main() {
                 rest.extend(it.next().cloned());
             }
             "--today" => rest.push(a.clone()),
+            // Everything after it is the reminder's id or the words.
+            "open-reminder" | "search" => {
+                let args: Vec<String> = it.by_ref().cloned().collect();
+                let Some(ask) = Ask::read(a, &args) else {
+                    say!("{USAGE}");
+                    std::process::exit(2);
+                };
+                flags.ask = Some(ask);
+            }
             // Everything after it is list and UID pairs.
             "--show-due" => {
                 let pairs: Vec<String> = it.by_ref().cloned().collect();

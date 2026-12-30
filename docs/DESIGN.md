@@ -33,6 +33,22 @@ yearly rules are followed; any other rule reads "Custom" and finishes the task w
 their day (the 31st after a 28th) by remembering it in `X-COSMIC-LISTASTIC-ANCHOR-DAY`. A changed single occurrence
 of a series is not shown as its own row; EDS keeps it as it is.
 
+A reminder made in such a list while EDS is offline gets another UID when the server takes it. Until then its
+list, title and date are written down in `eds-extras.waiting`, and its kept fields move to the one new task that has
+all three; with more than one candidate nothing moves (`reminders_core::waiting`).
+
+A time kept for a reminder in a list that stores dates only is shown while the list has the same date. It is dropped
+when the person clears it or changes the date, not by an edit of something else while the list has another date; a
+task that repeats by itself takes a time not shown along to its new date.
+
+An edit writes only the fields the person changed (`Extras::strip_change`), so it keeps what Calendar or an
+exchange wrote since the window read the task. The open window looks at the file each second and puts changed
+fields on its tasks without reading EDS.
+
+An extras file holds a random id of its own, in a block under the UID `extras-file` that older programs keep.
+Sharing trusts its record of the last exchange only with the file it was made with, so a lost file that was
+written anew deletes nothing, while entries taken out of a file are deleted everywhere.
+
 A list that stores no repeat (Google Tasks) has its repeats kept in `eds-extras.txt`. A task made in these apps
 moves its own due when checked off. A repeat set on any other task, open or finished, makes a **followed series**: a
 record on this computer, shown as one task (its entry) on the next date. A copy of the task read from the list (same
@@ -178,6 +194,22 @@ for changes, under the old ID too. A link is `scrap://<app id>/<UID>`, so it out
 
 `src/scrap.rs` builds cards and clipboard formats and serves the bus; it asks the window, which answers in
 `src/app/scrap.rs`. `Msg::CopySelected` puts the selected reminder on the clipboard as a card, VTODO and text (Ctrl+C in the list, and the Edit menu). `tests/scrap.rs` checks this over a private bus.
+
+## Searches from elsewhere
+
+`cosmic-ext-listastic search-provider` answers GNOME's `org.gnome.Shell.SearchProvider2` as
+`dev.kuiperbelt.Listastic.SearchProvider`, for Sextant or any searcher that reads the `.ini` files in
+`gnome-shell/search-providers/`. The bus starts it, it opens no window, and it ends after three minutes without a
+question. The D-Bus part is `vendor/search-provider`, shared with Jotmark.
+
+- The reminders are EDS's, in a store like the window's that follows changes (`EdsStore::open_to_read`). The window's
+  copy would not do: it holds open reminders only, as they were when a window last ran. The first question waits up
+  to 3 s for the lists.
+- Matching and order are the window's search (`search_hits`), open reminders only. At most 10.
+- It writes nothing: no kept fields, no series progress, no copy, no list, no folder of an earlier release. It does
+  not start the alert service. While EDS cannot be reached it finds nothing, also where the window shows file lists.
+- A result id is a hash of the list and the UID. Picking one runs `open-reminder ID`, a search `search WORD...`;
+  either goes to the open window, or opens one. An id that stands for nothing opens the window and nothing else.
 
 ## Command line (Sextant's quick add)
 

@@ -23,6 +23,11 @@ old-desktop-dst := base-dir / 'share' / 'applications' / (old-id + '.desktop')
 man-src := 'res' / name + '.1'
 man-dst := base-dir / 'share' / 'man' / 'man1' / (name + '.1')
 
+provider-src := 'res' / (APPID + '.search-provider.ini')
+provider-dst := base-dir / 'share' / 'gnome-shell' / 'search-providers' / (APPID + '.search-provider.ini')
+service-src := 'res' / (APPID + '.SearchProvider.service')
+service-dst := base-dir / 'share' / 'dbus-1' / 'services' / (APPID + '.SearchProvider.service')
+
 icon-src := 'res' / (APPID + '.svg')
 icon-dst := base-dir / 'share' / 'icons' / 'hicolor' / 'scalable' / 'apps' / (APPID + '.svg')
 icon-symbolic-src := 'res' / (APPID + '-symbolic.svg')
@@ -60,11 +65,13 @@ install:
     install -Dm0644 {{metainfo-src}} {{metainfo-dst}}
     install -Dm0644 {{'res' / 'before' / (old-id + '.desktop')}} {{old-desktop-dst}}
     install -Dm0644 {{man-src}} {{man-dst}}
+    install -Dm0644 {{provider-src}} {{provider-dst}}
+    install -Dm0644 {{service-src}} {{service-dst}}
     install -Dm0644 {{icon-src}} {{icon-dst}}
     install -Dm0644 {{icon-symbolic-src}} {{icon-symbolic-dst}}
 
 uninstall:
-    rm -f {{bin-dst}} {{desktop-dst}} {{old-desktop-dst}} {{metainfo-dst}} {{man-dst}} {{icon-dst}} {{icon-symbolic-dst}}
+    rm -f {{bin-dst}} {{desktop-dst}} {{old-desktop-dst}} {{metainfo-dst}} {{man-dst}} {{provider-dst}} {{service-dst}} {{icon-dst}} {{icon-symbolic-dst}}
 
 vendor:
     #!/usr/bin/env bash

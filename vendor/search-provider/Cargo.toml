@@ -1,0 +1,10 @@
+[package]
+name = "search-provider"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Answers searches over D-Bus as org.gnome.Shell.SearchProvider2"
+
+[dependencies]
+tokio = { version = "1", features = ["rt", "time", "sync"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }

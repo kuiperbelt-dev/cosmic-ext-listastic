@@ -9,6 +9,7 @@ mod bus;
 mod cards;
 mod eds;
 mod ffi;
+mod fl;
 mod handoff;
 mod kept;
 mod kept_watch;
@@ -538,6 +539,7 @@ fn main() {
         info!("not-cosmic", "Not a COSMIC session: exiting");
         return;
     }
+    fl::init();
     // A start by an app or the bus runs whatever the login item says; this only gives the item its new name.
     let _ = login::carry(&config_home);
     let (call_tx, call_rx) = channel();

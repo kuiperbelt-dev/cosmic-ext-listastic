@@ -317,6 +317,7 @@ Fonts built into the program: Open Sans and Noto Sans Mono (license texts under 
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | [954f335b8baf](#text-954f335b8baf), [1a6aa2616e74](#text-1a6aa2616e74) |
 | scrap-core | 0.1.0 | MIT OR Apache-2.0 | [85ad950cce87](#text-85ad950cce87), [14336e0cf4a7](#text-14336e0cf4a7) |
 | sctk-adwaita | 0.11.1 | MIT | [1a6dd9555214](#text-1a6dd9555214), [295d274f64c4](#text-295d274f64c4) |
+| search-provider | 0.1.0 | GPL-3.0-or-later | - |
 | self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | [283ea6cc2997](#text-283ea6cc2997), [1be990a929b5](#text-1be990a929b5) |
 | serde | 1.0.229 | MIT OR Apache-2.0 | [85ad950cce87](#text-85ad950cce87), [30fefc3a7d6a](#text-30fefc3a7d6a) |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | [85ad950cce87](#text-85ad950cce87), [30fefc3a7d6a](#text-30fefc3a7d6a) |

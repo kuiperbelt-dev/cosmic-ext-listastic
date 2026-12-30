@@ -1,4 +1,4 @@
-.TH COSMIC-EXT-LISTASTIC 1 "December 2026" "cosmic-ext-listastic 0.2.0" "User Commands"
+.TH COSMIC-EXT-LISTASTIC 1 "December 2026" "cosmic-ext-listastic 0.3.0" "User Commands"
 .SH NAME
 cosmic-ext-listastic \- reminders and to-do lists for the COSMIC desktop
 .SH SYNOPSIS
@@ -17,6 +17,13 @@ cosmic-ext-listastic \- reminders and to-do lists for the COSMIC desktop
 .br
 .B cosmic-ext-listastic \-\-show\-due
 .IR "SOURCE UID" " [" "SOURCE UID" ]...
+.br
+.B cosmic-ext-listastic
+.BI open\-reminder " ID"
+|
+.BI search " WORD..."
+.br
+.B cosmic-ext-listastic search\-provider
 .br
 .B cosmic-ext-listastic
 .RB \-\-version " | " \-\-help
@@ -57,6 +64,15 @@ Mark a reminder done.
 Open the Due window for these reminders.
 .I SOURCE
 is the list's identifier in Evolution Data Server. The alert service runs this.
+.TP
+.BI open\-reminder " ID"
+Open the window on the reminder a search result stands for.
+.TP
+.BI search " WORD..."
+Open the window with this search.
+.TP
+.B search\-provider
+Answer other apps' searches on the session bus, with no window. The bus starts it.
 .TP
 .BR \-\-version ", " \-V
 Print the version.

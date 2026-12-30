@@ -112,9 +112,11 @@ impl App {
                 self.section_text = None;
                 self.section_edit = None;
                 self.nav = n;
+                self.wanted = None;
                 self.set_selected(None);
             }
             Message::Select(uid) => {
+                self.wanted = None;
                 if self.drag.as_ref().is_some_and(|d| d.moved) {
                     return Task::none();
                 }

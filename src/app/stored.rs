@@ -126,7 +126,7 @@ impl App {
             None => {}
         }
         self.note_progress();
-        task
+        Task::batch([task, self.look_for_wanted()])
     }
 }
 

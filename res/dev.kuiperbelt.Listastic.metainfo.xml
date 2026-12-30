@@ -66,6 +66,16 @@
   </provides>
 
   <releases>
+    <release version="0.3.0" date="2026-12-30">
+      <description>
+        <ul>
+          <li>In a Google list, a time or repeat set in Calendar stays when you edit or check off the reminder here</li>
+          <li>A reminder made in a Google list while offline keeps its time and repeat</li>
+          <li>A monthly repeat on the 31st in a Google list goes back to the 31st after a shorter month</li>
+          <li>A search elsewhere on the desktop, such as Sextant's, can show your open reminders</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-30">
       <description>
         <ul>

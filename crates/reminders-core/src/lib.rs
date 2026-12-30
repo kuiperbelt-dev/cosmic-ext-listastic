@@ -19,9 +19,11 @@ pub mod repeat;
 pub mod rhythm;
 pub mod series;
 pub mod settings;
+pub mod shared;
 pub mod smart;
 pub mod store;
 pub mod trash;
+pub mod waiting;
 
 pub use change::{Change, Merged, Refused};
 pub use extras::Extras;

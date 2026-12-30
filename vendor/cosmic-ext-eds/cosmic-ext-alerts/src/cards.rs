@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Datelike, TimeZone};
 use chrono_tz::Tz;
 
+use crate::fl;
 use crate::reminder::{Identity, Kind, Reminder};
 
 pub const CALENDAR_APP: &str = "dev.kuiperbelt.Calendar";
@@ -109,16 +110,17 @@ fn actions(open_label: Option<&str>, snooze: &[u32]) -> Vec<(String, String)> {
     if let Some(label) = open_label {
         a.push((OPEN.to_string(), label.to_string()));
     }
-    for m in snooze {
-        a.push((format!("{SNOOZE_PREFIX}{m}"), format!("Snooze {m} min")));
+    for &m in snooze {
+        let label = fl!("card-snooze", minutes = m);
+        a.push((format!("{SNOOZE_PREFIX}{m}"), label));
     }
-    a.push((DISMISS.to_string(), "Dismiss".to_string()));
+    a.push((DISMISS.to_string(), fl!("card-dismiss")));
     a
 }
 
 fn event_card(r: &Reminder, snooze: &[u32], clock: Clock, calendar: bool, now: i64) -> Spec {
     let summary = if r.summary.trim().is_empty() {
-        "Event".to_string()
+        fl!("card-event")
     } else {
         r.summary.clone()
     };
@@ -133,7 +135,10 @@ fn event_card(r: &Reminder, snooze: &[u32], clock: Clock, calendar: bool, now: i
         members: vec![r.id.clone()],
         summary,
         body: lines.join("\n"),
-        actions: actions(calendar.then_some("Open in Calendar"), snooze),
+        actions: actions(
+            calendar.then(|| fl!("card-open-calendar")).as_deref(),
+            snooze,
+        ),
         app: if calendar {
             CALENDAR_APP
         } else {
@@ -157,7 +162,7 @@ fn event_card(r: &Reminder, snooze: &[u32], clock: Clock, calendar: bool, now: i
 fn task_card(group: &[&Reminder], snooze: &[u32], clock: Clock, now: i64) -> Spec {
     let title = |r: &Reminder| {
         if r.summary.trim().is_empty() {
-            "Reminder".to_string()
+            fl!("card-reminder")
         } else {
             r.summary.clone()
         }
@@ -170,16 +175,18 @@ fn task_card(group: &[&Reminder], snooze: &[u32], clock: Clock, now: i64) -> Spe
         };
         let mut lines = Vec::new();
         if due > 0 {
-            lines.push(format!("Due {}", when(due, due, one.all_day, clock, now)));
+            let when = when(due, due, one.all_day, clock, now);
+            lines.push(fl!("card-due", when = when));
         }
         (title(one), lines)
     } else {
         const SHOWN: usize = 3;
         let mut lines: Vec<String> = group.iter().take(SHOWN).map(|r| title(r)).collect();
         if group.len() > SHOWN {
-            lines.push(format!("and {} more", group.len() - SHOWN));
+            let more = group.len() - SHOWN;
+            lines.push(fl!("card-more", count = more));
         }
-        (format!("{} reminders due", group.len()), lines)
+        (fl!("card-reminders-due", count = group.len()), lines)
     };
     let mut open = vec![LISTASTIC_BIN.to_string(), "--show-due".to_string()];
     for r in group {
@@ -190,7 +197,7 @@ fn task_card(group: &[&Reminder], snooze: &[u32], clock: Clock, now: i64) -> Spe
         members: group.iter().map(|r| r.id.clone()).collect(),
         summary,
         body: lines.join("\n"),
-        actions: actions(Some(&format!("Open in {LISTASTIC_NAME}")), snooze),
+        actions: actions(Some(&fl!("card-open-listastic")), snooze),
         app: LISTASTIC_APP,
         open,
     }
@@ -211,7 +218,7 @@ pub fn when(start: i64, end: i64, all_day: bool, clock: Clock, now: i64) -> Stri
         s.format("%a %b %-d %Y").to_string()
     };
     if all_day {
-        return if same_day { "Today".into() } else { day };
+        return if same_day { fl!("card-today") } else { day };
     }
     let time = |d: &DateTime<Tz>| {
         if clock.twelve_hour {
@@ -220,16 +227,17 @@ pub fn when(start: i64, end: i64, all_day: bool, clock: Clock, now: i64) -> Stri
             d.format("%H:%M").to_string()
         }
     };
-    let mut text = time(&s);
-    if end > start
-        && let Some(e) = at(end)
-    {
-        text = format!("{text} – {}", time(&e));
-    }
-    if day.is_empty() {
-        text
+    let from = time(&s);
+    let to = if end > start {
+        at(end).map(|e| time(&e))
     } else {
-        format!("{day}, {text}")
+        None
+    };
+    match (same_day, to) {
+        (true, None) => from,
+        (true, Some(to)) => fl!("card-time-range", start = from, end = to),
+        (false, None) => fl!("card-day-time", day = day, time = from),
+        (false, Some(to)) => fl!("card-day-time-range", day = day, start = from, end = to),
     }
 }
 

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use eds_calendar::alerts::EXTRAS_DIR;
 use eds_calendar::{Client, Config, Handle, Kind, Reply, Request, Source};
-use reminders_core::{Caps, Extras};
+use reminders_core::{Caps, Extras, waiting};
 
 use crate::Spell;
 use crate::kept::{self, Book};
@@ -74,6 +74,7 @@ pub struct Watch {
     listing_failed: Spell,
     extras_failed: Spell,
     save_failed: Spell,
+    follow_failed: Spell,
     /// The lists that could not be read.
     unread: HashSet<String>,
 }
@@ -95,6 +96,7 @@ impl Watch {
             listing_failed: Spell::default(),
             extras_failed: Spell::default(),
             save_failed: Spell::default(),
+            follow_failed: Spell::default(),
             unread: HashSet::new(),
         }
     }
@@ -243,6 +245,9 @@ impl Watch {
                         .iter()
                         .map(|t| (t.uid.as_str(), t.ics.as_str()))
                         .collect();
+                    if !caps.repeat {
+                        self.follow_uids(&uid, &todos, &here);
+                    }
                     let items = kept::items(&uid, &todos, &caps, &self.extras, &here);
                     debug!(
                         "tasks-read",
@@ -257,6 +262,36 @@ impl Watch {
             Reply::Changed(uid) if self.lists.iter().any(|s| s.uid == uid) => self.changed(),
             Reply::SourcesChanged => self.list_sources(),
             _ => {}
+        }
+    }
+
+    /// Moves what is kept for the reminders of `list` that EDS has since saved under their server's UID, as
+    /// Listastic does when it reads the list.
+    fn follow_uids(&mut self, list: &str, todos: &[(&str, &str)], here: &impl chrono::TimeZone) {
+        let tasks: Vec<_> = todos
+            .iter()
+            .filter_map(|(uid, text)| kept::parse(list, uid, text, here))
+            .collect();
+        match waiting::follow(&self.extras_path, list, &tasks) {
+            Ok(moved) => {
+                if self.follow_failed.ends() {
+                    info!("follow-recovered", "New task IDs are followed again");
+                }
+                if !moved.is_empty()
+                    && let Ok(extras) = Extras::load(&self.extras_path)
+                {
+                    self.extras = extras;
+                }
+            }
+            Err(e) => {
+                if self.follow_failed.begins() {
+                    warning!(
+                        "follow-failed",
+                        "The reminder times kept here could not follow a new task ID: {:?}",
+                        e.kind()
+                    );
+                }
+            }
         }
     }
 

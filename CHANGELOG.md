@@ -1,5 +1,14 @@
 # Listastic changelog
 
+## 0.3.0 (2026-12-30)
+
+- A search elsewhere on the desktop can show your open reminders, also while Listastic is closed. Picking one opens it.
+- A reminder made in a Google list while offline keeps its time and repeat after reconnecting.
+- In a Google list, a time or repeat changed in another app shows in the open window within seconds, and
+  editing or checking off the reminder keeps it.
+- A reminder in a Google list that repeats monthly on the 31st returns to the 31st after a shorter month.
+- The words of the notifications are ready for translation. English is the only language so far.
+
 ## 0.2.0 (2026-12-30)
 
 - Security: a reminder in a shared list could make the calendar service send a file of your computer to the server

@@ -19,6 +19,8 @@ new-reminder = New
 search-placeholder = Search reminders
 search-tip = Search (Ctrl+F)
 search-results = Search
+# Under a reminder in the search results of another app.
+search-description = { $list } · { $due }
 empty-today = Nothing due today
 empty-scheduled = No reminders have a date
 empty-flagged = Nothing is flagged

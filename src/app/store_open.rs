@@ -17,7 +17,7 @@ use crate::fl;
 static CHANGES: Mutex<Option<async_channel::Receiver<()>>> = Mutex::new(None);
 
 /// Where this computer keeps what EDS lists cannot store, next to the folder of local lists.
-fn extras_path() -> std::path::PathBuf {
+pub fn extras_path() -> std::path::PathBuf {
     let named = std::env::var_os("LISTASTIC_DATA_DIR").is_some();
     extras_beside(&crate::data_dir(), named)
 }

@@ -94,6 +94,16 @@ pub fn has_words(t: &Reminder, words: &[String]) -> bool {
         .all(|w| title.contains(w.as_str()) || notes.contains(w.as_str()))
 }
 
+/// The reminders a search for `words` shows, as places in `tasks`: the open ones first, otherwise in the tasks' own
+/// order.
+pub fn search_hits(tasks: &[Reminder], words: &[String]) -> Vec<usize> {
+    let mut hits: Vec<usize> = (0..tasks.len())
+        .filter(|&i| has_words(&tasks[i], words))
+        .collect();
+    hits.sort_by_key(|&i| tasks[i].completed.is_some());
+    hits
+}
+
 /// Text as search compares it: lowercase, without accents.
 fn fold(text: &str) -> String {
     text.nfd()
@@ -120,12 +130,10 @@ impl App {
     pub fn view_sections(&self) -> (Vec<Section>, bool) {
         let words = words(&self.search);
         if !words.is_empty() {
-            let mut rows: Vec<smart::Row> = (0..self.tasks.len())
-                .filter(|&i| has_words(&self.tasks[i], &words))
+            let rows: Vec<smart::Row> = search_hits(&self.tasks, &words)
+                .into_iter()
                 .map(|index| smart::Row { index, depth: 0 })
                 .collect();
-            // Open ones first; the order is otherwise the tasks' own.
-            rows.sort_by_key(|r| self.tasks[r.index].completed.is_some());
             let s = if rows.is_empty() {
                 vec![]
             } else {

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use eds_calendar::health::{Account, State, label};
 
 use crate::cards::{CALENDAR_APP, OPEN, Spec};
+use crate::fl;
 
 /// How long an account has to stay signed out before a card says so: EDS passes through a waiting state
 /// while it connects.
@@ -122,21 +123,21 @@ impl SignIns {
 fn card(name: &str, held: bool) -> Spec {
     let (summary, body) = if held {
         (
-            format!("{name} needs you to sign in again"),
-            "Its calendars and tasks are not being updated.",
+            fl!("signin-again", account = name),
+            fl!("signin-again-body"),
         )
     } else {
         (
-            format!("{name} needs its password again"),
-            "Its calendars and tasks are not being updated.\nUpdate the password in the app that added it.",
+            fl!("signin-password", account = name),
+            fl!("signin-password-body"),
         )
     };
     Spec {
         members: Vec::new(),
         summary,
-        body: body.to_string(),
+        body,
         actions: held
-            .then(|| (OPEN.to_string(), "Sign in…".to_string()))
+            .then(|| (OPEN.to_string(), fl!("signin-action")))
             .into_iter()
             .collect(),
         app: CALENDAR_APP,

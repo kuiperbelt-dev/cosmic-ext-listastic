@@ -38,6 +38,7 @@ mod dialogs;
 mod drawers;
 mod due_field;
 pub use alerts::{Alerts, Silence, window_line};
+mod asked;
 mod editing;
 mod history;
 mod leaving;
@@ -60,12 +61,12 @@ mod writes;
 pub use dialogs::DialogKind;
 pub use due_field::{DueField, Typing};
 
-pub use editing::{SectionEdit, has_words, words};
+pub use editing::{SectionEdit, has_words, search_hits, words};
 pub use history::Kind;
 pub use lists::{DeletedList, ListEdit};
 pub use message::*;
 pub use migrate::State as MigrateState;
-pub use store_open::{Opened, open_store, open_store_strict};
+pub use store_open::{Opened, extras_path, open_store, open_store_strict};
 
 pub const DEFAULT_SIZE: (f32, f32) = (1100.0, 720.0);
 /// Text edits are saved this long after the last key.
@@ -176,6 +177,8 @@ pub struct App {
     scrap_told: HashMap<String, scrap_core::Card>,
     /// The reminders another app added that the store has yet to answer for, by job.
     scrap_adding: Vec<scrap::Adding>,
+    /// The reminder asked for from outside, while the list that may hold it is still to be read.
+    wanted: Option<String>,
     /// The reminder a click last checked off or deleted, and when.
     clicked_away: Option<(String, std::time::Instant)>,
     leaving: leaving::Leaving,
@@ -983,6 +986,7 @@ impl Application for App {
             history: Default::default(),
             scrap_told: HashMap::new(),
             scrap_adding: Vec::new(),
+            wanted: None,
             clicked_away: None,
             leaving: Default::default(),
             drag: None,
@@ -1045,6 +1049,9 @@ impl Application for App {
         if let Some(text) = flags.quick {
             app.quick = Some(Content::with_text(&text));
             focus = widget::text_input::focus(app.quick_id.clone());
+        }
+        if let Some(ask) = flags.ask {
+            focus = app.asked(ask);
         }
         debug!(
             "ready",
@@ -1129,6 +1136,18 @@ impl Application for App {
             worker::answers(),
             crate::scrap::subscription(),
         ])
+    }
+
+    fn dbus_activation(&mut self, msg: cosmic::dbus_activation::Message) -> Task<Message> {
+        let cosmic::dbus_activation::Details::ActivateAction { action, args } = msg.msg else {
+            return Task::none();
+        };
+        let Some(ask) = Ask::read(&action, &args) else {
+            return Task::none();
+        };
+        let task = self.asked(ask);
+        crate::scrap::poke();
+        Task::batch([task].into_iter().chain(self.deferred.drain(..)))
     }
 
     fn dialog(&self) -> Option<Element<'_, Message>> {

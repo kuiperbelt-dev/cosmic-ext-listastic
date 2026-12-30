@@ -10,6 +10,11 @@
 //! `due` is the next date (`collapsed=1` when it has a time), `section` the title, `order` the anchor day
 //! and `parent` the list.
 //!
+//! A file that has held an entry also holds its own random id, as the `section` of a block under the UID
+//! `extras-file`, which no reminder has. A program that does not know it writes the block back unchanged. It
+//! tells a file whose entries were taken out, which keeps the id, from one that was lost and written anew,
+//! which has another one (see `shared`).
+//!
 //! More than one program keeps entries in the same file. A program reads it with `load` and changes it only
 //! through `update`, which takes a lock, reads the file again and changes what it was asked to.
 
@@ -18,30 +23,36 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 
-use crate::model::{Due, Priority, Task};
+use crate::ical;
+use crate::model::{Due, Priority, Task, new_uid};
 use crate::repeat::Repeat;
 use crate::series::{self, Series};
 use crate::store::{Caps, replace_file};
 
+/// The UID of the block that holds the file's id.
+const ID_BLOCK: &str = "extras-file";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Kept {
+pub(crate) struct Kept {
     /// The task was created by one of these programs, so a repeat set on it is its own.
-    made: bool,
-    due: Option<NaiveDateTime>,
-    repeat: Option<String>,
-    priority: Option<Priority>,
-    notify: Option<i32>,
-    flagged: bool,
-    section: Option<String>,
-    order: Option<i64>,
-    collapsed: bool,
-    parent: Option<String>,
+    pub(crate) made: bool,
+    pub(crate) due: Option<NaiveDateTime>,
+    pub(crate) repeat: Option<String>,
+    /// The day of the month the repeat returns to; set while a short month has moved the date off it.
+    pub(crate) anchor: Option<u32>,
+    pub(crate) priority: Option<Priority>,
+    pub(crate) notify: Option<i32>,
+    pub(crate) flagged: bool,
+    pub(crate) section: Option<String>,
+    pub(crate) order: Option<i64>,
+    pub(crate) collapsed: bool,
+    pub(crate) parent: Option<String>,
 }
 
 impl Kept {
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         *self == Kept::default()
     }
 
@@ -99,11 +110,13 @@ impl Stamp {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Extras {
-    tasks: BTreeMap<String, Kept>,
+    pub(crate) tasks: BTreeMap<String, Kept>,
     /// Followed series by the UID of their entry.
     pub(crate) series: BTreeMap<String, Series>,
     /// Section names in display order, by list id.
-    sections: BTreeMap<String, Vec<String>>,
+    pub(crate) sections: BTreeMap<String, Vec<String>>,
+    /// The file's own id; none before it has held an entry.
+    pub(crate) id: Option<String>,
 }
 
 impl Extras {
@@ -155,17 +168,26 @@ impl Extras {
                 || self.repeats_itself(&task.uid),
             ..Kept::default()
         };
-        if !caps.due_time
-            && let Some(Due::DateTime(t)) = own.due
-        {
-            kept.due = Some(t);
-            out.due = Some(Due::Date(t.date()));
+        if !caps.due_time {
+            if let Some(Due::DateTime(t)) = own.due {
+                kept.due = Some(t);
+                out.due = Some(Due::Date(t.date()));
+            } else {
+                // A time kept for the date the task has was shown and is now cleared. One for another date
+                // was not shown: the list here may not have its new date yet.
+                let day = own.due.map(Due::date);
+                kept.due = self.kept_time(&task.uid).filter(|t| Some(t.date()) != day);
+            }
         }
         if !caps.repeat {
             // A finished task cannot move its own date on, so one with no repeat yet starts a series.
             let moves_itself = !task.done || self.repeats_itself(&task.uid);
             if made && moves_itself && task.followed.is_none() {
                 kept.repeat = task.repeat.as_ref().map(|r| r.rrule().to_string());
+                kept.anchor = kept
+                    .repeat
+                    .as_ref()
+                    .and_then(|_| ical::anchor_day(&task.extra_props));
             } else {
                 self.follow_repeat(task, today, here);
             }
@@ -202,6 +224,107 @@ impl Extras {
         out
     }
 
+    /// Like `strip`, for a person's change of the task they were shown as `was`. Only what they changed is
+    /// written: a field that is the same in `was` and `task` keeps what is kept now, which another program may
+    /// have written since (the due time goes with its date as one field). A time they never saw goes only
+    /// with a date they choose that it is not for, and moves with the date of a task that repeats by itself.
+    ///
+    /// For undo, `was` is the task as the change left it and `task` the one to bring back.
+    pub fn strip_change(&mut self, was: &Task, task: &Task, caps: &Caps) -> Task {
+        if series::is_entry(&task.uid) {
+            return self.strip(task, caps);
+        }
+        let before = self.tasks.get(&task.uid).cloned().unwrap_or_default();
+        let mut task = Cow::Borrowed(task);
+        // Or a repeat that another program ended since would start a series.
+        if !caps.repeat && task.followed.is_none() && was.repeat == task.repeat {
+            task.to_mut().repeat = before.repeat.as_deref().map(Repeat::from_rrule);
+        }
+        let out = self.strip(&task, caps);
+        let mut kept = self.tasks.remove(&task.uid).unwrap_or_default();
+        let time = |t: &Task| t.due.and_then(|d| d.time());
+        if !caps.due_time {
+            if was.due == task.due {
+                kept.due = before.due;
+            } else if time(&task).is_none() {
+                let day = task.due.map(Due::date);
+                kept.due = match (before.due, day) {
+                    _ if time(was).is_some() => None,
+                    (Some(t), Some(d)) if kept.repeat.is_some() => Some(d.and_time(t.time())),
+                    (t, d) => t.filter(|t| Some(t.date()) == d),
+                };
+            }
+        }
+        // The list may have lost the mark of it from the task.
+        if !caps.repeat && was.due == task.due && kept.repeat.is_some() {
+            kept.anchor = before.anchor;
+        }
+        if !caps.priority && was.priority == task.priority {
+            kept.priority = before.priority;
+        }
+        if !caps.notify && was.notify == task.notify {
+            kept.notify = before.notify;
+        }
+        if !caps.props {
+            if was.flagged == task.flagged {
+                kept.flagged = before.flagged;
+            }
+            if was.section == task.section {
+                kept.section = before.section;
+            }
+            if was.order == task.order {
+                kept.order = before.order;
+            }
+            if was.collapsed == task.collapsed {
+                kept.collapsed = before.collapsed;
+            }
+        }
+        if !caps.subtasks && was.parent == task.parent {
+            kept.parent = before.parent;
+        }
+        if !kept.is_empty() {
+            self.tasks.insert(task.uid.clone(), kept);
+        }
+        out
+    }
+
+    /// Puts what is kept now on a task that has what was kept before: what its list cannot store is taken off
+    /// first. A series' entry is left alone, and a copy of a series needs `show` again.
+    pub fn reapply(&self, task: &mut Task, caps: &Caps) {
+        if series::is_entry(&task.uid) {
+            return;
+        }
+        if !caps.due_time
+            && let Some(Due::DateTime(t)) = task.due
+        {
+            task.due = Some(Due::Date(t.date()));
+        }
+        if !caps.repeat {
+            task.repeat = None;
+            task.followed = None;
+        }
+        if !caps.priority {
+            task.priority = Priority::None;
+        }
+        if !caps.notify {
+            task.notify = None;
+        }
+        if !caps.props {
+            task.flagged = false;
+            task.section = None;
+            task.order = None;
+            task.collapsed = false;
+        }
+        if !caps.subtasks {
+            task.parent = None;
+        }
+        self.apply(task, caps);
+    }
+
+    fn kept_time(&self, uid: &str) -> Option<NaiveDateTime> {
+        self.tasks.get(uid).and_then(|k| k.due)
+    }
+
     /// Puts back what was kept for a task read from a list with `caps`.
     pub fn apply(&self, task: &mut Task, caps: &Caps) {
         let Some(k) = self.tasks.get(&task.uid) else {
@@ -215,6 +338,15 @@ impl Extras {
         }
         if !caps.repeat {
             task.repeat = k.repeat.as_deref().map(Repeat::from_rrule);
+            // Only on the last day of a month, which is where a short month puts the date: a date another
+            // program chose since is its own.
+            if let Some(day) = k.anchor
+                && let Some(date) = task.due.map(Due::date)
+                && date.day() < day
+                && date.succ_opt().is_some_and(|next| next.day() == 1)
+            {
+                ical::set_anchor_day(&mut task.extra_props, Some(day));
+            }
         }
         if !caps.priority
             && let Some(p) = k.priority
@@ -254,11 +386,19 @@ impl Extras {
         let old = read(path)?;
         let mut all = Extras::from_text(old.as_deref().unwrap_or_default());
         change(&mut all);
+        if all.id.is_none() && !all.holds_nothing() {
+            all.id = Some(new_uid());
+        }
         let text = all.to_text();
         if text != old.unwrap_or_default() {
             replace_file(path, &text)?;
         }
         Ok(all)
+    }
+
+    /// Whether the task's block says one of these programs created it.
+    pub(crate) fn made(&self, uid: &str) -> bool {
+        self.tasks.get(uid).is_some_and(|k| k.made)
     }
 
     /// Whether one of these programs made the task.
@@ -315,6 +455,10 @@ impl Extras {
         self.tasks.contains_key(uid) || self.series.contains_key(uid)
     }
 
+    fn holds_nothing(&self) -> bool {
+        self.tasks.is_empty() && self.series.is_empty() && self.sections.is_empty()
+    }
+
     pub fn sections(&self, list: &str) -> Vec<String> {
         self.sections.get(list).cloned().unwrap_or_default()
     }
@@ -329,6 +473,9 @@ impl Extras {
 
     pub fn to_text(&self) -> String {
         let mut s = String::new();
+        if let Some(id) = &self.id {
+            s.push_str(&format!("task={ID_BLOCK}\nsection={}\n\n", esc(id)));
+        }
         let mut blocks: BTreeMap<&str, Cow<'_, Kept>> = self
             .tasks
             .iter()
@@ -344,6 +491,9 @@ impl Extras {
             }
             if let Some(r) = &k.repeat {
                 s.push_str(&format!("repeat={}\n", esc(r)));
+            }
+            if let Some(d) = k.anchor {
+                s.push_str(&format!("anchor={d}\n"));
             }
             if let Some(p) = k.priority {
                 s.push_str(&format!("priority={}\n", priority_name(p)));
@@ -393,7 +543,9 @@ impl Extras {
             if let Some((uid, k)) = task.take()
                 && !k.is_empty()
             {
-                if series::is_entry(&uid) {
+                if uid == ID_BLOCK {
+                    ex.id = k.section;
+                } else if series::is_entry(&uid) {
                     if let Some(s) = k.into_series(&uid) {
                         ex.series.insert(uid, s);
                     }
@@ -433,6 +585,7 @@ impl Extras {
                     match key {
                         "due" => k.due = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S").ok(),
                         "repeat" => k.repeat = Some(unesc(value)),
+                        "anchor" => k.anchor = value.parse().ok(),
                         "priority" => k.priority = priority_from(value),
                         "notify" => k.notify = value.parse().ok(),
                         "flagged" => k.flagged = value == "1",
@@ -459,7 +612,7 @@ fn read(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
-fn priority_name(p: Priority) -> &'static str {
+pub(crate) fn priority_name(p: Priority) -> &'static str {
     match p {
         Priority::None => "none",
         Priority::Low => "low",
@@ -468,7 +621,7 @@ fn priority_name(p: Priority) -> &'static str {
     }
 }
 
-fn priority_from(s: &str) -> Option<Priority> {
+pub(crate) fn priority_from(s: &str) -> Option<Priority> {
     match s {
         "low" => Some(Priority::Low),
         "medium" => Some(Priority::Medium),
@@ -477,13 +630,13 @@ fn priority_from(s: &str) -> Option<Priority> {
     }
 }
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     s.replace('%', "%25")
         .replace('\n', "%0A")
         .replace('\r', "%0D")
 }
 
-fn unesc(s: &str) -> String {
+pub(crate) fn unesc(s: &str) -> String {
     s.replace("%0A", "\n")
         .replace("%0D", "\r")
         .replace("%25", "%")
@@ -537,7 +690,7 @@ mod tests {
     }
 
     #[test]
-    fn a_time_kept_here_is_dropped_when_the_date_changed_elsewhere() {
+    fn a_time_for_another_date_is_not_shown_and_only_the_person_takes_it_away() {
         let mut ex = Extras::default();
         let _ = ex.strip_new(&rich(), &Caps::DATE_ONLY);
         let mut moved = rich();
@@ -548,6 +701,32 @@ mod tests {
         gone.due = None;
         ex.apply(&mut gone, &Caps::DATE_ONLY);
         assert_eq!(gone.due, None);
+
+        // The list still has an older date than the time is for, and the person changes something else.
+        let dated = |d| {
+            let mut t = rich();
+            t.due = Some(Due::Date(date(2027, 3, d)));
+            t
+        };
+        let shown = |ex: &Extras| {
+            let mut t = dated(5);
+            ex.apply(&mut t, &Caps::DATE_ONLY);
+            t.due
+        };
+        let _ = ex.strip(&dated(1), &Caps::DATE_ONLY);
+        let _ = ex.strip_change(&dated(1), &dated(1), &Caps::DATE_ONLY);
+        assert_eq!(shown(&ex), rich().due);
+        // It arrived after the date-only task was on the screen.
+        let _ = ex.strip_change(&dated(5), &dated(5), &Caps::DATE_ONLY);
+        assert_eq!(shown(&ex), rich().due);
+        // Cleared, or left behind by a date the person chose.
+        for (was, now) in [(rich(), dated(5)), (dated(1), dated(2))] {
+            let mut other = ex.clone();
+            let _ = other.strip_change(&was, &now, &Caps::DATE_ONLY);
+            assert_eq!(shown(&other), Some(Due::Date(date(2027, 3, 5))));
+        }
+        let _ = ex.strip(&dated(5), &Caps::DATE_ONLY);
+        assert_eq!(shown(&ex), Some(Due::Date(date(2027, 3, 5))));
     }
 
     #[test]
@@ -565,6 +744,25 @@ mod tests {
         assert!(text.contains("repeat=FREQ=WEEKLY;INTERVAL=2\n"));
         assert!(text.contains("priority=high\n"));
         assert!(text.contains("list=list one\nsection=A\nsection=B C\n"));
+    }
+
+    #[test]
+    fn a_monthly_repeat_on_the_31st_in_a_date_only_list_returns_to_it_after_a_short_month() {
+        let mut ex = Extras::default();
+        let mut t = rich();
+        t.due = Some(Due::Date(date(2027, 1, 31)));
+        t.repeat = Some(Repeat::every(Freq::Monthly, 1));
+        let _ = ex.strip_new(&t, &Caps::DATE_ONLY);
+        for (month, day) in [(2, 28), (3, 31), (4, 30)] {
+            let was = t.clone();
+            t.complete(chrono::Utc::now());
+            // The list hands back the date and none of the `X-` properties.
+            t = ex.strip_change(&was, &t, &Caps::DATE_ONLY);
+            t.extra_props.clear();
+            ex = Extras::from_text(&ex.to_text());
+            ex.apply(&mut t, &Caps::DATE_ONLY);
+            assert_eq!(t.due.map(Due::date), Some(date(2027, month, day)));
+        }
     }
 
     fn google(uid: &str) -> Task {

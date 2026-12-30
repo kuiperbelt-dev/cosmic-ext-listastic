@@ -27,7 +27,8 @@ use reminders_core::ical;
 use reminders_core::store::{
     CHANGED, CHANGED_DATES, GONE, LOCAL_ACCOUNT, Result, StoreError, check_writable, stamped,
 };
-use reminders_core::{Caps, Due, Extras, ListId, Renamed, Task, TaskList, TaskStore, is_entry};
+use reminders_core::waiting;
+use reminders_core::{Caps, Extras, ListId, Renamed, Task, TaskList, TaskStore, is_entry};
 
 mod copy;
 
@@ -107,6 +108,18 @@ fn keeps_dates(source: &Source, caps: &Caps) -> bool {
     caps.repeat && source.backend != "microsoft365"
 }
 
+/// Says once that the program could not write what it keeps while reading or following a list.
+fn save_failed(e: &std::io::Error) {
+    static TOLD: Once = Once::new();
+    TOLD.call_once(|| {
+        error!(
+            "save-failed",
+            "The fields kept here could not be saved: {:?}",
+            e.kind()
+        );
+    });
+}
+
 /// A list's source UID and what reading it gave.
 type ReadList = (String, std::result::Result<TaskRead, eds_calendar::Error>);
 
@@ -123,6 +136,8 @@ struct Mirror {
     /// What the file at `extras_path` held when last read or written.
     extras: Extras,
     extras_path: PathBuf,
+    /// Series are shown and how far they got is not written down.
+    read_only: bool,
     /// The tasks whose server gave them another UID than the one the window saved them with.
     renamed: Vec<Renamed>,
     /// The lists not read since the program started, by source UID.
@@ -209,7 +224,11 @@ impl Mirror {
             let Some(caps) = self.lists.iter().find(|l| l.id == uid).map(|l| l.caps) else {
                 continue;
             };
-            let (mut tasks, b) = parse_tasks(&uid, &r.todos, &caps, &self.extras);
+            let (mut tasks, mut b) = parse_tasks(&uid, &r.todos, &caps, &self.extras);
+            if !caps.repeat && !self.read_only && self.follow_uids(&uid, &tasks) {
+                changed = true;
+                (tasks, b) = parse_tasks(&uid, &r.todos, &caps, &self.extras);
+            }
             bad += b;
             changed |= self.stale.remove(&uid);
             self.read_at.insert(uid.clone(), cache::now());
@@ -233,20 +252,38 @@ impl Mirror {
         changed
     }
 
+    /// Moves what is kept for the reminders of `list` that EDS has since saved under their server's UID.
+    /// Returns whether any moved.
+    fn follow_uids(&mut self, list: &str, tasks: &[Task]) -> bool {
+        match waiting::follow(&self.extras_path, list, tasks) {
+            Ok(moved) if moved.is_empty() => false,
+            Ok(moved) => {
+                for (from, to) in moved {
+                    self.renamed.push(Renamed {
+                        list: list.to_string(),
+                        from,
+                        to,
+                    });
+                }
+                self.reload_extras();
+                true
+            }
+            Err(e) => {
+                save_failed(&e);
+                false
+            }
+        }
+    }
+
     /// Puts the followed series of `list` on its tasks: the entries and the copies' repeat. Sorts by UID.
     fn follow(&mut self, list: &str, tasks: &mut Vec<Task>) {
-        if let Err(e) = self
+        if self.read_only {
+            self.extras.show(list, tasks, &Local);
+        } else if let Err(e) = self
             .extras
             .follow_in(&self.extras_path, list, tasks, &Local)
         {
-            static TOLD: Once = Once::new();
-            TOLD.call_once(|| {
-                error!(
-                    "save-failed",
-                    "The fields kept here could not be saved: {:?}",
-                    e.kind()
-                );
-            });
+            save_failed(&e);
         }
         tasks.sort_by(|a, b| a.uid.cmp(&b.uid));
     }
@@ -267,13 +304,20 @@ impl Mirror {
         changed
     }
 
-    /// Takes what another program kept since it was last read, and shows its series. Returns whether
-    /// anything the window shows changed.
+    /// Takes what another program kept since it was last read, and puts it on the tasks of the lists that
+    /// have been read. Returns whether anything the window shows changed.
     fn take_kept(&mut self) -> bool {
         let mut changed = self.reload_extras();
-        let lists: Vec<ListId> = self.tasks.keys().cloned().collect();
+        let lists: Vec<ListId> = self.read_at.keys().cloned().collect();
         for list in lists {
-            changed |= self.refollow(&list);
+            let (Ok(caps), Some(tasks)) = (self.caps(&list), self.tasks.get_mut(&list)) else {
+                continue;
+            };
+            tasks.sort_by(|a, b| a.uid.cmp(&b.uid));
+            let before = tasks.clone();
+            tasks.iter_mut().for_each(|t| self.extras.reapply(t, &caps));
+            self.refollow(&list);
+            changed |= self.tasks.get(&list) != Some(&before);
         }
         changed
     }
@@ -332,17 +376,21 @@ impl Mirror {
         self.refollow(&task.list);
     }
 
-    /// Keeps on this computer what the list of `task` cannot store; `is_new` for a task that is being created there.
-    /// Returns what to send the list, and what was kept before.
-    fn keep_fields(&mut self, task: &Task, caps: &Caps, is_new: bool) -> Result<(Task, Extras)> {
+    /// Keeps on this computer what the list of `task` cannot store; `was` is the task the person changed, `None`
+    /// for one that is being created there. Returns what to send the list, and what was kept before.
+    fn keep_fields(
+        &mut self,
+        task: &Task,
+        caps: &Caps,
+        was: Option<&Task>,
+    ) -> Result<(Task, Extras)> {
         let mut before = Extras::default();
         let mut sent = task.clone();
         self.change_extras(|x| {
             before = x.clone();
-            sent = if is_new {
-                x.strip_new(task, caps)
-            } else {
-                x.strip(task, caps)
+            sent = match was {
+                Some(was) => x.strip_change(was, task, caps),
+                None => x.strip_new(task, caps),
             };
         })?;
         Ok((sent, before))
@@ -353,20 +401,9 @@ impl Mirror {
     fn put_saved(&mut self, mut t: Task) -> bool {
         let list = t.list.clone();
         let had = t.followed.take().is_some();
-        if let Ok(caps) = self.caps(&list)
-            && !caps.repeat
-        {
-            t.repeat = None;
-            // Only what the list stores, then what is kept: what a series gave the task is neither.
-            if !caps.due_time
-                && let Some(Due::DateTime(at)) = t.due
-            {
-                t.due = Some(Due::Date(at.date()));
-            }
-            if !caps.notify {
-                t.notify = None;
-            }
-            self.extras.apply(&mut t, &caps);
+        // Only what the list stores, then what is kept: what a series gave the task is neither.
+        if let Ok(caps) = self.caps(&list) {
+            self.extras.reapply(&mut t, &caps);
         }
         let v = self.tasks.entry(list.clone()).or_default();
         match v.iter_mut().find(|x| x.uid == t.uid) {
@@ -374,6 +411,14 @@ impl Mirror {
             None => v.push(t),
         }
         let followed = had || self.extras.follows(&list);
+        // Created offline, it gets another UID later, and the program may end before it reads the list.
+        if let Ok(caps) = self.caps(&list)
+            && !caps.repeat
+            && let Some(tasks) = self.tasks.get(&list)
+            && let Err(e) = waiting::note(&self.extras_path, &list, tasks)
+        {
+            save_failed(&e);
+        }
         self.refollow(&list);
         followed
     }
@@ -481,6 +526,15 @@ impl EdsStore {
     /// current. Fails when EDS cannot be reached.
     pub fn open(extras_path: &Path) -> Result<EdsStore> {
         EdsStore::open_on(None, extras_path)
+    }
+
+    /// The store of a process that answers searches: it returns once the lists are known, reads and follows them as the
+    /// window's does, and writes nothing on this computer, neither the kept fields nor a copy.
+    pub fn open_to_read(bus: Option<&str>, extras_path: &Path) -> Result<EdsStore> {
+        let (client, mut mirror) = connect(bus, extras_path, None)?;
+        mirror.read_only = true;
+        debug!("eds-read", "eds: {} task lists to read", mirror.lists.len());
+        EdsStore::watch(bus, client, mirror, true, None)
     }
 
     /// Like `open`, on the bus at `bus` (a private one in tests) instead of the session bus.
@@ -987,9 +1041,10 @@ impl EdsStore {
     }
 
     /// Keeps a series' entry, which is on this computer alone: that is all there is to saving it.
-    fn keep_entry(&mut self, entry: &Task, caps: &Caps, is_new: bool) -> Result<()> {
+    fn keep_entry(&mut self, entry: &Task, caps: &Caps) -> Result<()> {
         let mut m = self.lock();
-        m.keep_fields(entry, caps, is_new)?;
+        // An entry is all kept here, new or changed.
+        m.keep_fields(entry, caps, None)?;
         m.refollow(&entry.list);
         drop(m);
         let _ = self.changed.try_send(());
@@ -1010,10 +1065,10 @@ impl EdsStore {
         let mut t = stamped(&self.lock().resolved(task));
         let (source, caps) = self.writable(&t.list)?;
         if is_entry(&t.uid) {
-            return self.keep_entry(&t, &caps, true);
+            return self.keep_entry(&t, &caps);
         }
         // The kept fields are saved before EDS is written, so a program told of the change finds them.
-        let (sent, before) = self.lock().keep_fields(&t, &caps, true)?;
+        let (sent, before) = self.lock().keep_fields(&t, &caps, None)?;
         let given = match self.client.create_task(&source, &ical::write_todo(&sent)) {
             Ok(uid) => uid,
             Err(e) => {
@@ -1060,9 +1115,9 @@ impl EdsStore {
         };
         let (source, caps) = self.writable(&t.list)?;
         if is_entry(&t.uid) {
-            return self.keep_entry(&t, &caps, false);
+            return self.keep_entry(&t, &caps);
         }
-        let (sent, before) = self.lock().keep_fields(&t, &caps, false)?;
+        let (sent, before) = self.lock().keep_fields(&t, &caps, Some(&was))?;
         let change = Change::new(&was, &t, sent, before.clone(), caps)
             .ok_or_else(|| StoreError("not a stored task".into()))?;
         let change = if undo { change.undoing() } else { change };
@@ -1211,6 +1266,7 @@ impl EdsStore {
 mod tests {
     use super::*;
     use eds_calendar::todo;
+    use reminders_core::Due;
 
     fn raw(ics: &str) -> RawTodo {
         RawTodo {
@@ -1404,7 +1460,9 @@ mod tests {
         assert_eq!(shown.notify, Some(15));
         let mut done = shown.clone();
         done.complete(chrono::Utc::now());
-        let (sent, _) = m.keep_fields(&done, &Caps::DATE_ONLY, false).unwrap();
+        let (sent, _) = m
+            .keep_fields(&done, &Caps::DATE_ONLY, Some(&shown))
+            .unwrap();
         assert_eq!(sent.notify, None);
         m.put_saved(done);
         let after = &m.tasks["g"]
@@ -1416,5 +1474,57 @@ mod tests {
             (after.due.and_then(|d| d.time()), after.notify),
             (None, None)
         );
+    }
+
+    #[test]
+    fn what_another_program_keeps_for_a_task_is_shown_and_an_edit_of_something_else_leaves_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut m = Mirror {
+            extras_path: dir.path().join("extras.txt"),
+            ..Mirror::default()
+        };
+        let mut google = src("g");
+        google.backend = "gtasks".into();
+        m.set_sources(vec![google]);
+        let other_writes = |kept: &str| {
+            std::fs::write(dir.path().join("extras.txt"), kept).unwrap();
+        };
+        other_writes("task=t1\ndue=20270305T093000\nmade=1\n\n");
+        m.reload_extras();
+        let todo =
+            "BEGIN:VTODO\r\nUID:t1\r\nSUMMARY:Rent\r\nDUE;VALUE=DATE:20270305\r\nEND:VTODO\r\n";
+        let read = TaskRead {
+            todos: vec![raw(todo)],
+            writable: true,
+            began: None,
+        };
+        m.set_tasks(vec![("g".into(), Ok(read))]);
+        let stale = m.tasks["g"][0].clone();
+        let file = || std::fs::read_to_string(dir.path().join("extras.txt")).unwrap();
+
+        // Checked off before the window has seen the repeat.
+        other_writes("task=t1\ndue=20270305T093000\nrepeat=FREQ=WEEKLY\nmade=1\n\n");
+        let mut done = stale.clone();
+        done.complete(chrono::Utc::now());
+        m.keep_fields(&done, &Caps::DATE_ONLY, Some(&stale))
+            .unwrap();
+        assert!(file().contains("repeat=FREQ=WEEKLY\n"), "{}", file());
+
+        other_writes("task=t1\ndue=20270305T180000\nsection=Bills\nmade=1\n\n");
+        assert!(m.take_kept());
+        let shown = &m.tasks["g"][0];
+        assert_eq!(
+            shown.due,
+            Some(Due::DateTime("2027-03-05T18:00:00".parse().unwrap()))
+        );
+        assert_eq!(shown.section.as_deref(), Some("Bills"));
+
+        let mut flagged = stale.clone();
+        flagged.flagged = true;
+        m.keep_fields(&flagged, &Caps::DATE_ONLY, Some(&stale))
+            .unwrap();
+        for line in ["due=20270305T180000\n", "section=Bills\n", "flagged=1\n"] {
+            assert!(file().contains(line), "{line}: {}", file());
+        }
     }
 }

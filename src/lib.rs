@@ -18,6 +18,7 @@ pub mod migrate_view;
 pub mod quick_view;
 mod repeat_words;
 pub mod scrap;
+pub mod searching;
 pub mod view;
 pub mod worker;
 

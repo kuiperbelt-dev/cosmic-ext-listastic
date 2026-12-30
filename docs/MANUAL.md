@@ -34,6 +34,9 @@ Search looks at titles and notes in every list: type in the box in the header, o
 menu (Ctrl+F). In a narrow window a magnifier in the header opens the box. In a small window the sidebar and the list take turns; **Lists**
 goes back to the sidebar. Open reminders are listed first; Down or Enter goes from the box to the first one.
 
+A search elsewhere on the desktop, one that asks apps for matches, lists your open reminders too, with their list and
+due date, also while Listastic is closed. Picking one opens it here.
+
 ## Adding reminders
 
 Press Ctrl+N, or click **New**. Type one line and press Enter.

@@ -1,6 +1,6 @@
 [package]
 name = "cosmic-ext-listastic"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Reminders and to-do app for the COSMIC desktop"
@@ -21,6 +21,8 @@ mini-month = { path = "vendor/cosmic-ext-eds/mini-month" }
 # Reminders offered to other apps as live cards.
 scrap-core = { path = "vendor/scrap-core", default-features = false }
 cosmic-ext-parts = { path = "vendor/cosmic-ext-parts" }
+# Answers other apps' searches over D-Bus.
+search-provider = { path = "vendor/search-provider" }
 # Takes along what goes by the ID of the releases before.
 cosmic-ext-new-id = { path = "vendor/cosmic-ext-parts/new-id" }
 # Lines for the system log.
@@ -58,6 +60,14 @@ required-features = ["rig"]
 
 [[test]]
 name = "eds_rig"
+required-features = ["rig"]
+
+[[test]]
+name = "offline_rig"
+required-features = ["rig"]
+
+[[test]]
+name = "search_rig"
 required-features = ["rig"]
 
 [[test]]

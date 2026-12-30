@@ -231,13 +231,7 @@ impl App {
     fn scrap_show(&mut self, id: &str, token: Option<String>) -> Result<Task<Message>, Fault> {
         let t = self.scrap_find(id)?;
         let (uid, list, section, done) = (t.uid.clone(), t.list.clone(), t.section.clone(), t.done);
-        let nav = self.update_inner(Message::Nav(Nav::List(list.clone())));
-        if done {
-            self.completed_shown.insert(list.clone());
-        }
-        if let Some(section) = section {
-            self.settings.folded.remove(&(list, section));
-        }
+        let nav = self.show_list(&list, section, done);
         self.set_selected(Some(uid));
         self.shows += 1;
         let raise = match (token, self.core.main_window_id()) {

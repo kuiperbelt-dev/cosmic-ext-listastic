@@ -348,14 +348,14 @@ impl Task {
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// What ends every id these programs give a task, and no id a server gives.
+pub const UID_END: &str = "@cosmic-ext-listastic";
+
 /// A new unique id for a task: time, process and a counter.
 pub fn new_uid() -> String {
     let nanos = Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!(
-        "{nanos:x}-{:x}-{n:x}@cosmic-ext-listastic",
-        std::process::id()
-    )
+    format!("{nanos:x}-{:x}-{n:x}{UID_END}", std::process::id())
 }
 
 #[cfg(test)]

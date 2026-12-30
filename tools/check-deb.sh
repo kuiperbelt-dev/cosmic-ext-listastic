@@ -52,6 +52,8 @@ for f in /usr/bin/cosmic-ext-listastic /usr/bin/cosmic-ext-alerts \
     /usr/share/icons/hicolor/scalable/apps/$id.svg \
     /usr/share/icons/hicolor/symbolic/apps/$id-symbolic.svg \
     /usr/share/metainfo/$id.metainfo.xml \
+    /usr/share/gnome-shell/search-providers/$id.search-provider.ini \
+    /usr/share/dbus-1/services/$id.SearchProvider.service \
     /usr/lib/systemd/user/cosmic-ext-alerts.service \
     /usr/share/applications/$old.desktop \
     /usr/share/dbus-1/services/dev.kuiperbelt.Alerts.service \
