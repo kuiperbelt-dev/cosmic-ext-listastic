@@ -2,13 +2,11 @@
 
 # Listastic
 
-The to-do list you miss from your Mac or Windows PC. Type “call the dentist friday 9am”, get reminded when it's time, and keep the task lists you already have at Google, Microsoft or Nextcloud.
+To-do lists and reminders. Works with your Google, Microsoft and Nextcloud task lists, or only on this computer, and understands dates as you type them.
 
 [Manual](docs/MANUAL.md) · [kuiperbelt.dev/listastic](https://kuiperbelt.dev/listastic/) · [What's new](CHANGELOG.md)
 
 ![The Today view with reminders grouped by time of day](docs/images/today.png)
-
-You don't need an account. Lists can stay on this computer.
 
 Copy a reminder and paste it into a [Jotmark](https://github.com/kuiperbelt-dev/cosmic-ext-jotmark) note: it stays live, so you can check it off there or here.
 
