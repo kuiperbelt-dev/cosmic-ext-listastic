@@ -6,7 +6,7 @@ the first from https://github.com/kuiperbelt-dev/cosmic-ext-eds, made by `tools/
 
 | Folder | What it is | Source commit | License |
 |---|---|---|---|
-| `cosmic-ext-eds/eds-calendar` | Evolution Data Server over D-Bus | cosmic-ext-eds 249ab74482f24c27854e3b7609c5e2f34034cf2b | GPL-3.0-or-later |
+| `cosmic-ext-eds/eds-calendar` | Evolution Data Server over D-Bus | cosmic-ext-eds e18826e3002e3de6707b7e0f85cf204d811fdd7a | GPL-3.0-or-later |
 | `cosmic-ext-eds/cosmic-ext-alerts` | the alerts package, with its packaging in `cosmic-ext-eds/debian` | the same | GPL-3.0-or-later |
 | `cosmic-ext-eds/account-bar` | the warning bar and mark for an online account that is not working | the same | GPL-3.0-or-later |
 | `cosmic-ext-eds/mini-month` | the small month of the sidebar and of the date picker | the same | GPL-3.0-or-later |
