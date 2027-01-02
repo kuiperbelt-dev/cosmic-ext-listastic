@@ -1,7 +1,8 @@
 cosmic-ext-alerts (0.2.0) unstable; urgency=medium
 
-  * With sync connected in Listastic, the times, repeats and flags it keeps for
-    your Google and Microsoft lists are exchanged while its window is closed too.
+  * With sync connected in Listastic, the times, repeats and flags it keeps
+    for your Google and Microsoft lists are exchanged while its window is
+    closed too.
 
  -- Preston Brown <7024735+prestonbrown@users.noreply.github.com>  Fri, 01 Jan 2027 22:22:41 -0500
 
