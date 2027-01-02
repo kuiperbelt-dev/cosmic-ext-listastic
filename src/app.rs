@@ -1,6 +1,7 @@
 //! The window's state and how it answers messages.
 
 use cosmic_ext_log::{debug, error};
+use cosmic_ext_parts::transfer;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -52,6 +53,7 @@ mod scene;
 mod scrap;
 mod store_open;
 mod stored;
+pub mod sync;
 #[cfg(test)]
 pub(crate) mod testing;
 mod trash;
@@ -220,6 +222,8 @@ pub struct App {
     /// The accounts tool could not be started: the window tells how to install it.
     pub accounts_missing: bool,
     pub alerts: Alerts,
+    /// The sync that takes the kept fields to the person's other computers.
+    pub syncing: sync::Syncing,
     /// The app ends once the choice of who alerts is settled.
     quitting: bool,
     pub demo: bool,
@@ -602,7 +606,7 @@ impl App {
         }
     }
 
-    /// What waits for the store: who the accounts are, the offer to move old lists, and the alerts.
+    /// What waits for the store: who the accounts are, the offer to move old lists, the alerts and the sync.
     fn store_opened(&mut self, eds: bool) -> Task<Message> {
         self.opening = false;
         self.log_since_start("store opened");
@@ -624,7 +628,7 @@ impl App {
             None => Task::none(),
         };
         // Alerts come from reminders in EDS; the demo and the file lists have none to raise.
-        Task::batch([dialog, alerts::start()])
+        Task::batch([dialog, alerts::start(), self.syncing.start(&self.settings)])
     }
 
     fn edit(&mut self, uid: &str, f: impl FnOnce(&mut Reminder)) {
@@ -766,6 +770,14 @@ impl App {
 
     fn end(&mut self) -> ! {
         self.worker.drain();
+        // A sign-in that ended while closing: its event is no longer handled.
+        if let Some(account) = self.syncing.finish()
+            && account != self.settings.sync
+        {
+            self.settings.sync = account;
+            self.save_settings();
+            self.worker.drain();
+        }
         crate::leave()
     }
 
@@ -865,6 +877,7 @@ impl App {
             }
             MenuAction::Settings => {
                 let drawer = self.toggle_drawer(Drawer::Settings);
+                self.syncing.look();
                 Task::batch([drawer, self.check_alerts()])
             }
             MenuAction::Shortcuts => self.toggle_drawer(Drawer::Shortcuts),
@@ -1016,6 +1029,7 @@ impl Application for App {
             repeat_asks: 0,
             accounts_missing: false,
             alerts: Alerts::load(),
+            syncing: Default::default(),
             quitting: false,
             demo: flags.demo,
             quick_id: widget::Id::new("quick-add"),
@@ -1157,7 +1171,9 @@ impl Application for App {
     fn view(&self) -> Element<'_, Message> {
         let content = view::with_repeat_notice(self, view::content(self));
         let window = self.with_drawer(widget::toaster(&self.toasts, content));
-        view::drag_out::drag_out(window, self.drag_load())
+        transfer::source(window, self.core.main_window_id(), || self.drag_load())
+            .on_start(Message::DragOut)
+            .into()
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {

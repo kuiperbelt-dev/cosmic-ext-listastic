@@ -343,7 +343,7 @@ pub(super) fn detail<'a>(app: &'a App, t: &'a Task, narrow: bool) -> Element<'a,
                 .spacing(sp.space_xs)
                 .align_y(Alignment::Center)
                 .push(
-                    button::custom(check_circle(color, k.done))
+                    button::custom(check_circle(color, app.check_of(k)))
                         .padding(sp.space_xxs)
                         .class(theme::Button::Text)
                         .on_press(Message::Check(k.uid.clone())),
@@ -382,7 +382,7 @@ pub(super) fn detail<'a>(app: &'a App, t: &'a Task, narrow: bool) -> Element<'a,
         .push_maybe((!entry).then_some(flags))
         .push_maybe((!entry).then_some(place))
         .push_maybe((!entry).then_some(subs));
-    if !lost.is_empty() && !entry {
+    if !lost.is_empty() && !entry && !app.syncing.carries(&t.list) {
         body = body.push(text::caption(fmt::kept_here(&lost)).class(theme::Text::Custom(muted)));
     }
     let body = body.push(

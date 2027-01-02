@@ -1,0 +1,27 @@
+[package]
+name = "cosmic-ext-cloud-view"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "The window parts of cosmic-ext-cloud: the state line of a sidebar and the Sync section of Settings"
+
+[features]
+# Screen readers. An app turns it on where it turns on libcosmic's "a11y".
+a11y = ["libcosmic/a11y", "cosmic-ext-parts/a11y"]
+
+# libcosmic by its address alone, as the app names it too: the app's Cargo.lock says which revision is built.
+[dependencies]
+cosmic-ext-cloud = { path = "../cosmic-ext-cloud" }
+cosmic-ext-parts = { path = "../cosmic-ext-parts" }
+libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false, features = ["winit", "wayland", "multi-window"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
+i18n-embed-fl = "0.10"
+rust-embed = "8"
+
+[dev-dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+[[example]]
+name = "states"

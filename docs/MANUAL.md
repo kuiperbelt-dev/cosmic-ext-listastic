@@ -9,6 +9,7 @@ Listastic keeps your to-do lists and reminds you of what is due. For installing 
 - [Changing reminders](#changing-reminders)
 - [Lists and sections](#lists-and-sections)
 - [Online accounts](#online-accounts)
+- [Sync between computers](#sync-between-computers)
 - [When something is due](#when-something-is-due)
 - [Keyboard reference](#keyboard-reference)
 - [Command line](#command-line)
@@ -99,6 +100,7 @@ keep it as text.
   - A question left unanswered twice is not asked again for that title and list.
 - **Show completed**, under a list's name, brings back what you have checked off.
 - To copy one, select it and press **Ctrl+C**. It pastes as text, and in a Jotmark note as a card you can check off.
+  Dragging a reminder into the note does the same. The card works while Listastic is open.
 - To delete one, open it and choose **Delete reminder**. Its subtasks go with it, to **Recently deleted**.
 - Ctrl+Z takes back a check-off, a move, a delete or a date change, one step after another. Ctrl+Shift+Z does
   it again. So does **Undo** on the note that appears at the bottom.
@@ -133,18 +135,45 @@ Choose **Accounts…** in the sidebar or the File menu. It opens the Online Acco
 Google, Microsoft 365, Nextcloud and other accounts. Their task lists appear in the sidebar.
 
 Some accounts cannot store every field. Listastic keeps those fields on this computer and says so under the
-reminder. Your phone and the web will not show them.
+reminder, unless [sync](#sync-between-computers) is connected. Your phone and the web will not show them.
 
 A warning sign beside an account's name in the sidebar means it is not working. Hold the pointer over it for the
 reason.
+
+## Sync between computers
+
+Google Tasks and Microsoft To Do cannot store times, repeats and some other fields. Connect Google Drive,
+Nextcloud or another WebDAV server, and those are the same on all your computers that run Listastic. Your phone
+and the web still do not show them.
+
+- Open Settings (Ctrl+,) and pick the service under **Sync**. Do this on each computer.
+- **Google Drive**: press **Connect**. Your browser opens to sign in.
+- **Nextcloud or another server**: enter the address, your user name and password, and press **Connect**. For
+  Nextcloud, give its web address and an app password, made under Settings > Security there.
+- **Sync** is there when you have a Google or Microsoft task list.
+- Listastic keeps one file, `listastic-extras.json`, in a **Listastic** folder in your Drive or on your
+  Nextcloud. On another WebDAV server it is in the folder whose address you gave.
+- While the window is open, changes are sent within seconds, and others' changes arrive within five minutes.
+- With the window closed, the alerts package syncs after a change and every ten minutes.
+- The line at the foot of the sidebar shows how the sync stands. Press it to open Settings.
+- **Disconnect** keeps everything on this computer and on the service. To change services, disconnect first.
+
+Settings says what is wrong:
+
+- **Signed out**: press **Sign in**.
+- **Keyring is locked**: press **Sync now** and unlock it.
+- **Google Drive is full** (or the server's name): make room there.
+- **Update Listastic**: another computer has a newer version.
+- **The synced file cannot be read**: Listastic leaves it as it is. To start it over, delete
+  `listastic-extras.json`; the next sync makes it anew from what is on this computer.
 
 ## When something is due
 
 A reminder notifies you if **Notify** is set on it. Giving a reminder a time for the first time sets it to
 **At due time**. Set it to **None** and it stays that way.
 
-Google Tasks cannot store a time or a notification. A time still sets **At due time**: both are kept on this
-computer, which shows the alert. Your phone does not.
+Google Tasks cannot store a time or a notification. A time still sets **At due time**: both are kept by
+Listastic, and your computer shows the alert. Your phone does not.
 
 Notifications come from `cosmic-ext-alerts`, a second package that Listastic starts when it opens. It works
 on the COSMIC desktop only. Clicking one opens a small

@@ -37,6 +37,9 @@ pub const OLD_SERVICE_NAME: &str = ADDRESSES[1].name;
 /// The folder below the XDG data home with the fields Listastic and Calendar keep for lists that cannot store
 /// them (`eds-extras.txt`). All releases of both apps and of the service share it, so it keeps this name.
 pub const EXTRAS_DIR: &str = "io.github.prestonbrown.cosmic_ext_listastic";
+/// The file beside the extras that says this computer exchanges them with Google Drive. Listastic writes it,
+/// and the service starts the exchange only where it is.
+pub const EXCHANGE_STATE: &str = "eds-extras-shared.json";
 pub const PACKAGE: &str = "cosmic-ext-alerts";
 /// Evolution Data Server's own notifier: its bus name, the program its autostart entry runs, and that
 /// entry's file name.

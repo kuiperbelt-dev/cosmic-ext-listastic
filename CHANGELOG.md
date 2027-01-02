@@ -1,5 +1,15 @@
 # Listastic changelog
 
+## 0.4.0 (2027-01-01)
+
+- Connect Google Drive, Nextcloud or another WebDAV server in Settings, and times, repeats, flags and sections of
+  reminders in Google and Microsoft lists are the same on all your computers. A line at the foot of the sidebar
+  shows when it syncs.
+
+## 0.3.1 (2026-12-31)
+
+- Checking off a reminder draws its check mark, which now shows clearly, and its row folds away.
+
 ## 0.3.0 (2026-12-30)
 
 - A search elsewhere on the desktop can show your open reminders, also while Listastic is closed. Picking one opens it.

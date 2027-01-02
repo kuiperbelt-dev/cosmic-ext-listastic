@@ -14,9 +14,8 @@
 
   <description>
     <p>
-      The to-do list you miss from your Mac or Windows PC. Type "call the dentist friday 9am",
-      get reminded when it's time, and keep your lists on this computer or in your online
-      accounts.
+      To-do lists and reminders. Works with your Google, Microsoft and Nextcloud task lists, or only
+      on this computer, and understands dates as you type them.
     </p>
     <p>
       Lists have due dates, repeats, priorities, flags, notes, sections and subtasks.
@@ -66,6 +65,20 @@
   </provides>
 
   <releases>
+    <release version="0.4.0" date="2027-01-01">
+      <description>
+        <ul>
+          <li>Connect Google Drive, Nextcloud or another WebDAV server in Settings, and times, repeats, flags and sections of reminders in Google and Microsoft lists are the same on all your computers. A line at the foot of the sidebar shows when it syncs</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.3.1" date="2026-12-31">
+      <description>
+        <ul>
+          <li>Checking off a reminder draws its check mark, which now shows clearly, and its row folds away</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-30">
       <description>
         <ul>

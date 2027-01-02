@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html dir="auto">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{title}</title>
+<link rel="icon" href="data:image/svg+xml;base64,{icon}">
+<style>
+  /* The colors, type and corners of kuiperbelt.dev. */
+  :root {
+    color-scheme: light dark;
+    --color-bg: light-dark(#f5f6f8, #121519);
+    --color-surface: light-dark(#ffffff, #1b1f25);
+    --color-text: light-dark(#161a1f, #e9edf2);
+    --color-text-muted: light-dark(#4a5361, #a9b3bf);
+    --color-border: light-dark(#d8dde4, #2e353f);
+    --color-orbit: light-dark(#b9d9dd, #2f5a61);
+    --color-glow: light-dark(rgb(0 107 119 / .10), rgb(106 214 228 / .12));
+    --color-shadow: light-dark(rgb(20 30 45 / .14), rgb(0 0 0 / .45));
+    --color-good: light-dark(#006b77, #6ad6e4);
+    --color-good-mark: light-dark(#ffffff, #07262b);
+    --color-bad: light-dark(#a8480f, #f0a066);
+    --color-bad-mark: light-dark(#ffffff, #2d1404);
+    --font-body: "Open Sans", system-ui, -apple-system, "Segoe UI", "Fira Sans", Ubuntu, Roboto, sans-serif;
+  }
+  .signin-page {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem;
+    box-sizing: border-box; min-height: 100vh; margin: 0; padding: 1.5rem;
+    background: radial-gradient(45rem 28rem at 50% 38%, var(--color-glow), transparent) var(--color-bg);
+    color: var(--color-text); font: 1.0625rem/1.6 var(--font-body);
+  }
+  .signin-card {
+    box-sizing: border-box; width: 100%; max-width: 28rem; padding: 2.5rem; text-align: center;
+    background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 1rem;
+    box-shadow: 0 .5rem 2rem var(--color-shadow);
+  }
+  .signin-scene { display: block; width: 100%; max-width: 17rem; margin: 0 auto 1.25rem; }
+  .signin-orbit { fill: none; stroke: var(--color-orbit); stroke-width: 1.5; }
+  .signin-badge { fill: var(--color-{state}); stroke: var(--color-surface); stroke-width: 4; }
+  .signin-mark { fill: none; stroke: var(--color-{state}-mark); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+  .signin-title { margin: 0 0 .5rem; font-size: 1.5rem; line-height: 1.2; font-weight: 700; text-wrap: balance; }
+  .signin-text { margin: 0; color: var(--color-text-muted); text-wrap: balance; }
+  .signin-maker { display: flex; align-items: center; gap: .5rem; color: var(--color-text-muted); font-size: .875rem; }
+  .signin-maker svg { width: 1.25rem; height: 1.25rem; }
+</style>
+<body class="signin-page">
+<main class="signin-card">
+  <svg class="signin-scene" viewBox="0 0 272 136" aria-hidden="true">
+    <ellipse class="signin-orbit" cx="136" cy="68" rx="126" ry="42" transform="rotate(-14 136 68)"/>
+    <image x="88" y="20" width="96" height="96" href="data:image/svg+xml;base64,{icon}"/>
+    <circle cx="236" cy="24" r="6" fill="#ffd98a"/>
+    <circle class="signin-badge" cx="178" cy="106" r="18"/>
+    <path class="signin-mark" transform="translate(166 94) scale(1.2)" d="{mark}"/>
+  </svg>
+  <h1 class="signin-title">{title}</h1>
+  <p class="signin-text">{text}</p>
+</main>
+<footer class="signin-maker">
+  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.5" fill="#1b2650"/><circle cx="16" cy="16" r="5.5" fill="#f4f7fd"/><ellipse cx="16" cy="16" rx="13" ry="5.2" transform="rotate(-24 16 16)" fill="none" stroke="#8fe9f6" stroke-width="2"/><circle cx="27" cy="9.6" r="2.8" fill="#ffd98a"/></svg>
+  Kuiperbelt
+</footer>
+<script>history.replaceState(null, "", "/")</script>
+</html>

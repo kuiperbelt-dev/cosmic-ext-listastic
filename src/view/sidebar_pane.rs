@@ -1,6 +1,7 @@
 //! Sidebar of the window.
 
 use super::*;
+use crate::app::sync::paused;
 use std::collections::HashMap;
 
 fn tile<'a>(s: SmartList, count: Option<usize>, selected: bool) -> Element<'a, Message> {
@@ -131,14 +132,18 @@ pub(super) fn side_pane(app: &App, alone: bool) -> Element<'_, Message> {
             .count(app.deleted.len())
             .open(app.search.is_empty() && app.nav == Nav::Deleted)
     });
-    let foot = column::with_capacity(3)
+    let foot = column::with_capacity(4)
         .spacing(sp.space_xxs)
         .push_maybe(deleted)
         .push(sidebar::row(fl!("list-add"), Message::ListNew).icon("list-add-symbolic"))
         .push(
             sidebar::row(fl!("menu-accounts"), Message::Menu(MenuAction::Accounts))
                 .icon("system-users-symbolic"),
-        );
+        )
+        .push_maybe(app.syncing.lined().then_some(()).and_then(|()| {
+            let settings = Message::Menu(MenuAction::Settings);
+            app.syncing.panel.status_row(&paused, settings)
+        }));
     let width = if alone {
         Length::Fill
     } else {

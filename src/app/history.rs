@@ -372,6 +372,7 @@ mod tests {
         assert!(get(&app, &rows[0]).done);
         // The row goes, and the one below moves into its place.
         let _ = app.update(Message::Leave(1));
+        let _ = app.update(Message::Left(1));
         let _ = app.update(Message::Check(rows[1].clone()));
         assert!(!get(&app, &rows[1]).done);
         // Once the double click time has passed it is a click of its own.

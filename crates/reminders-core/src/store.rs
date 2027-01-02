@@ -463,7 +463,7 @@ fn write_atomic(path: &Path, text: &str) -> Result<()> {
 }
 
 /// Replaces a file whole: after a crash or a power cut it holds the old text or the new one.
-pub(crate) fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
+pub fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
     replace_with(path, text, 0o666)
 }
 

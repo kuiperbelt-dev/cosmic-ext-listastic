@@ -26,6 +26,11 @@ use crate::store::Caps;
 const FORMAT: u64 = 1;
 /// The key of the base that names the extras file it was made with.
 const FILE_ID: &str = "extras_id";
+/// A random id written when the file is made, so that a file made anew is told from the one the base was
+/// left on: not every service has file ids.
+const MADE: &str = "made";
+/// The key of the base that names each list's id on this computer.
+const LOCAL_IDS: &str = "local_ids";
 const DATE: &str = "%Y-%m-%d";
 const TIME: &str = "%H:%M";
 
@@ -81,6 +86,16 @@ impl Shared {
         Value::Object(self.0.clone()).to_string()
     }
 
+    /// This content as the base of a merge with the extras and lists that `base` was left by.
+    pub fn stamped(mut self, base: &Shared) -> Shared {
+        for key in [FILE_ID, LOCAL_IDS] {
+            if let Some(value) = base.0.get(key) {
+                self.0.insert(key.into(), value.clone());
+            }
+        }
+        self
+    }
+
     fn part(&self, part: &str) -> impl Iterator<Item = &String> {
         self.0
             .get(part)
@@ -114,6 +129,11 @@ pub struct Lists {
 }
 
 impl Lists {
+    /// Whether no list takes part.
+    pub fn is_empty(&self) -> bool {
+        self.by_local.is_empty()
+    }
+
     /// Sections are shared only for a list that keeps no `X-` properties; the others keep each task's
     /// section on their server. Of two local lists with one server id, the first takes part.
     pub fn add(&mut self, local: &str, server: &str, caps: &Caps) {
@@ -150,7 +170,8 @@ pub struct Exchanged {
 /// the date each reminder has in its list now, by UID, as far as it is known.
 ///
 /// A Drive with no file, or an extras file that was lost, is never read as "everything was deleted": the base
-/// counts only with the extras file it was made with (see `extras`). The extras returned have that file's id.
+/// counts only with the extras file it was made with (see `extras`) and the shared file it was left on (`MADE`).
+/// The extras returned have the extras file's id.
 pub fn merge(
     local: &Extras,
     base: Option<&Shared>,
@@ -160,8 +181,11 @@ pub fn merge(
 ) -> Exchanged {
     let id = local.id.clone();
     let base = base.filter(|b| {
-        drive.is_some() && id.is_some() && b.0.get(FILE_ID).and_then(Value::as_str) == id.as_deref()
+        drive.is_some_and(|d| d.0.get(MADE) == b.0.get(MADE))
+            && id.is_some()
+            && b.0.get(FILE_ID).and_then(Value::as_str) == id.as_deref()
     });
+    let anew = drive.is_none();
     let id = id.unwrap_or_else(new_uid);
     let empty = Shared::default();
     let base = base.unwrap_or(&empty);
@@ -172,6 +196,11 @@ pub fn merge(
         base: Shared::default(),
     };
     out.extras.id = Some(id.clone());
+    if anew {
+        let made = Value::from(new_uid());
+        out.drive.0.insert(MADE.into(), made.clone());
+        out.base.0.insert(MADE.into(), made);
+    }
     // Keys of the whole file that are not ours are Drive's.
     for (key, value) in &drive.0 {
         out.base.0.entry(key).or_insert_with(|| value.clone());
@@ -184,7 +213,7 @@ pub fn merge(
     // A list that has another id here than at the last exchange was added anew: its old entries here are not
     // under the new id, so the base says nothing about what was removed.
     let same_list =
-        |server: &str| base.0.get("local_ids").and_then(|m| m.get(server)) == ids.get(server);
+        |server: &str| base.0.get(LOCAL_IDS).and_then(|m| m.get(server)) == ids.get(server);
 
     let tasks: BTreeSet<&String> = local
         .tasks
@@ -297,7 +326,7 @@ pub fn merge(
         out.base.set("lists", server, Some(block.clone()));
         out.drive.set("lists", server, Some(block));
     }
-    out.base.0.insert("local_ids".into(), ids.into());
+    out.base.0.insert(LOCAL_IDS.into(), ids.into());
     out.base.0.insert(FILE_ID.into(), id.into());
     out
 }

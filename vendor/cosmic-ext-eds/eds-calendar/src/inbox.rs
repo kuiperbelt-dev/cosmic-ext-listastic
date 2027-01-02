@@ -149,6 +149,7 @@ mod tests {
             needs_sign_in: false,
             backend: "local".into(),
             order: 0,
+            server_id: String::new(),
         }
     }
 

@@ -11,6 +11,7 @@ pub mod cli;
 pub mod demo;
 pub mod due;
 pub mod eds_store;
+pub mod exchange;
 pub mod fl;
 pub mod fmt;
 pub mod keys;

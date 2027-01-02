@@ -361,3 +361,6 @@ purge-all = { $count ->
     [one] Delete 1 reminder forever?
    *[other] Delete { $count } reminders forever?
 }
+sync-about = Same times and repeats on all computers
+sync-update = Update Listastic
+sync-unreadable = The synced file cannot be read

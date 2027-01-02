@@ -5,6 +5,9 @@ use cosmic::widget::{self, button, settings, text};
 use cosmic::{Element, theme};
 use eds_calendar::alerts::{Alerter, PACKAGE, Service, Status};
 
+use cosmic_ext_cloud_view::Texts;
+
+use crate::app::sync::{Msg, paused};
 use crate::app::{App, Message};
 use crate::fl;
 
@@ -25,11 +28,25 @@ pub fn settings(app: &App) -> Element<'_, Message> {
             fl!("settings-default-list"),
             super::keyed_dropdown("settings-list", names, chosen, Message::SettingsList),
         ));
-    widget::column::with_capacity(2)
+    widget::column::with_capacity(3)
         .spacing(theme::spacing().space_m)
         .push(lists)
+        .push_maybe(app.syncing.shown().then(|| sync(app)))
         .push_maybe(app.alerts.service.map(|service| alerts(app, service)))
         .into()
+}
+
+/// The "Sync" section, for the lists that keep only dates at their server.
+fn sync(app: &App) -> Element<'_, Message> {
+    let about = fl!("sync-about");
+    let texts = Texts {
+        syncs: &about,
+        paused: &paused,
+        h24: app.h24,
+    };
+    app.syncing
+        .panel
+        .section(texts, |m| Message::Sync(Msg::Panel(m)))
 }
 
 /// The choice of who shows alerts, and whether anything does.

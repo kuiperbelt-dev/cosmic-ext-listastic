@@ -2,14 +2,13 @@
 //! clipboard form, and the bus service. The service holds no reminders: it asks the window, which answers in
 //! `app/scrap.rs`.
 
-use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Datelike, NaiveDate};
 use chrono_tz::Tz;
 use cosmic::iced::Subscription;
-use cosmic::iced::clipboard::mime::AsMimeTypes;
 use cosmic::iced::futures::SinkExt;
+use cosmic_ext_parts::transfer::Load;
 use reminders_core::model::{Status, new_uid};
 use reminders_core::{Due, Task, ical};
 use scrap_core::{
@@ -179,19 +178,13 @@ pub fn card(t: &Task, list: &str, here: Tz) -> Card {
     card
 }
 
-/// A reminder on the clipboard, in every format offered, the richest first.
-pub struct Copied(Vec<(&'static str, Vec<u8>)>);
-
-/// The card for apps that know cards, the VTODO for calendar apps, and the card's text for the rest. A
-/// reminder that is on no server has no VTODO to offer.
-pub fn copied(t: &Task, card: &Card, h24: bool) -> Copied {
-    let mut formats = Vec::new();
+/// A reminder in every format offered, for the clipboard and for a drag out of the window: the card for apps
+/// that know cards, the VTODO for calendar apps, and the card's text for the rest. A reminder that is on no
+/// server has no VTODO to offer.
+pub fn copied(t: &Task, card: &Card, h24: bool) -> Load {
+    let mut load = Load::new(card.title.clone());
     if let Ok(json) = card.write() {
-        formats.push((MIME, json.into_bytes()));
-    }
-    let calendar = ical::write_todo(t);
-    if !calendar.is_empty() {
-        formats.push((CALENDAR, calendar.into_bytes()));
+        load = load.own(MIME, json);
     }
     // The plain form writes the time of a `Time` part only, not of the control that moves it.
     let mut said = card.clone();
@@ -203,24 +196,8 @@ pub fn copied(t: &Task, card: &Card, h24: bool) -> Copied {
             };
         }
     }
-    let text = said.to_text(h24).into_bytes();
-    for kind in ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"] {
-        formats.push((kind, text.clone()));
-    }
-    Copied(formats)
-}
-
-impl AsMimeTypes for Copied {
-    fn available(&self) -> Cow<'static, [String]> {
-        self.0.iter().map(|(kind, _)| kind.to_string()).collect()
-    }
-
-    fn as_bytes(&self, mime_type: &str) -> Option<Cow<'static, [u8]>> {
-        self.0
-            .iter()
-            .find(|(kind, _)| *kind == mime_type)
-            .map(|(_, bytes)| Cow::Owned(bytes.clone()))
-    }
+    load.own(CALENDAR, ical::write_todo(t))
+        .text(said.to_text(h24))
 }
 
 /// The reminders a `List` asks for, open ones first and the soonest due first. `selected` is the reminder

@@ -61,6 +61,10 @@ pub struct Source {
     pub backend: String,
     /// EDS's sort position among its siblings.
     pub order: i64,
+    /// What the server calls a task list of Google or Microsoft To Do, the same on every computer while
+    /// `uid` is not; empty for every other source.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub server_id: String,
 }
 
 impl Source {
@@ -165,6 +169,16 @@ pub fn list(sources: &[RawSource]) -> Vec<Source> {
                 .unwrap_or("")
                 .to_string()
         };
+        let server_id = match (kind, backend) {
+            (Kind::TaskList, "gtasks") => {
+                key_value(&s.data, "Resource", "Identity").map(str::to_string)
+            }
+            (Kind::TaskList, "microsoft365") => key_value(&s.data, "Microsoft365 Folder", "Id")
+                .filter(|id| !id.is_empty())
+                .map(|id| format!("microsoft365::{id}")),
+            _ => None,
+        }
+        .unwrap_or_default();
         out.push(Source {
             uid: s.uid.clone(),
             kind,
@@ -187,6 +201,7 @@ pub fn list(sources: &[RawSource]) -> Vec<Source> {
             order: key_value(&s.data, kind.section(), "Order")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0),
+            server_id,
         });
     }
     out.sort_by(|a, b| {

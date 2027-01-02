@@ -1,4 +1,4 @@
-.TH COSMIC-EXT-LISTASTIC 1 "December 2026" "cosmic-ext-listastic 0.3.0" "User Commands"
+.TH COSMIC-EXT-LISTASTIC 1 "December 2026" "cosmic-ext-listastic 0.4.0" "User Commands"
 .SH NAME
 cosmic-ext-listastic \- reminders and to-do lists for the COSMIC desktop
 .SH SYNOPSIS
@@ -24,6 +24,8 @@ cosmic-ext-listastic \- reminders and to-do lists for the COSMIC desktop
 .BI search " WORD..."
 .br
 .B cosmic-ext-listastic search\-provider
+.br
+.B cosmic-ext-listastic \-\-sync\-extras
 .br
 .B cosmic-ext-listastic
 .RB \-\-version " | " \-\-help
@@ -74,6 +76,10 @@ Open the window with this search.
 .B search\-provider
 Answer other apps' searches on the session bus, with no window. The bus starts it.
 .TP
+.B \-\-sync\-extras
+Sync once, with no window, what Google and Microsoft lists cannot store, through the service connected in
+Settings. Does nothing when none is connected. The alert service runs this.
+.TP
 .BR \-\-version ", " \-V
 Print the version.
 .TP
@@ -90,7 +96,8 @@ adds the UID first and overdue (0 or 1) last.
 .SH FILES
 .TP
 .I ~/.local/share/dev.kuiperbelt.Listastic/
-settings.txt, eds-extras.txt (fields an account cannot store) and lists/ (the file store).
+settings.txt, eds-extras.txt (fields an account cannot store), lists/ (the file store) and, with sync
+connected, the state of the last exchange.
 .SH ENVIRONMENT
 .TP
 .B LISTASTIC_DATA_DIR

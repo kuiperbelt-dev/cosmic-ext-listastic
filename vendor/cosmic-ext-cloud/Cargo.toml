@@ -1,0 +1,27 @@
+[package]
+name = "cosmic-ext-cloud"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "An app's own files in a person's cloud: sign-in, keyring, Google Drive and WebDAV with checked writes"
+
+[dependencies]
+# The same place from here and from an app's `vendor/`: the logging crate inside the parts.
+cosmic-ext-log = { path = "../cosmic-ext-parts/log" }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+md-5 = "0.11"
+oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
+percent-encoding = "2"
+roxmltree = "0.20"
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "time"] }
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[dev-dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "time"] }

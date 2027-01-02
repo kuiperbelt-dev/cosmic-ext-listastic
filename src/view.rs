@@ -6,6 +6,7 @@ use cosmic::iced::{Alignment, Color, Length};
 use cosmic::widget::menu::Item;
 use cosmic::widget::{self, button, column, container, icon, row, text};
 use cosmic::{Application, Element, theme};
+use cosmic_ext_parts::motion::{self, CheckLook, Done};
 use cosmic_ext_parts::named::alone;
 use cosmic_ext_parts::{empty, search, sidebar};
 use reminders_core::smart::{self, Section, SectionKey, SmartList};
@@ -349,27 +350,14 @@ pub(crate) fn disc<'a, M: 'a>(
 }
 
 /// The check circle of a row: an outline in the list color, filled when done.
-fn check_circle<'a>(color: Color, done: bool) -> Element<'a, Message> {
-    let mark: Option<Element<'a, Message>> =
-        done.then(|| icon::from_name("object-select-symbolic").size(14).into());
-    let fill = if done { color } else { Color::TRANSPARENT };
-    container(mark.unwrap_or_else(|| widget::space::horizontal().width(0.0).into()))
-        .width(Length::Fixed(CHECK))
-        .height(Length::Fixed(CHECK))
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center)
-        .class(theme::Container::custom(move |_| {
-            cosmic::iced::widget::container::Style {
-                background: Some(cosmic::iced::Background::Color(fill)),
-                border: cosmic::iced::Border {
-                    radius: (CHECK / 2.0).into(),
-                    width: 2.0,
-                    color,
-                },
-                ..Default::default()
-            }
-        }))
-        .into()
+fn check_circle<'a>(color: Color, done: Option<Done>) -> Element<'a, Message> {
+    let look = CheckLook {
+        ring: color,
+        fill: color,
+        mark: mark_on(color),
+        ring_width: 2.0,
+    };
+    motion::check(CHECK, look, done)
 }
 
 pub(crate) fn row_button(selected: bool) -> theme::Button {
@@ -449,7 +437,6 @@ fn layout(app: &App, narrow: bool, compact: bool) -> Element<'_, Message> {
 mod deleted_pane;
 pub use deleted_pane::purge_dialog;
 mod detail_pane;
-pub(crate) mod drag_out;
 mod drawer;
 mod keyed;
 mod list_pane;

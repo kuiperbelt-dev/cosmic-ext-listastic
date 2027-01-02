@@ -24,6 +24,18 @@ pub struct Settings {
     pub alerts_line_closed: bool,
     /// How often the question whether a task repeats went unanswered, by (list id, title as compared).
     pub repeat_ignored: BTreeMap<(String, String), u8>,
+    /// The cloud account the kept fields are synced with. Its sign-in is in the keyring.
+    pub sync: Option<SyncAccount>,
+}
+
+/// Which account on which service: nothing secret.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SyncAccount {
+    /// `google-drive` or `webdav`.
+    pub service: String,
+    /// The server folder and user name of a WebDAV account; empty otherwise.
+    pub url: String,
+    pub user: String,
 }
 
 impl Settings {
@@ -52,6 +64,15 @@ impl Settings {
             {
                 s.repeat_ignored
                     .insert((list.to_string(), title.to_string()), count);
+            }
+            if let Some(v) = line.strip_prefix("sync_service=") {
+                s.sync.get_or_insert_default().service = v.trim().to_string();
+            }
+            if let Some(v) = line.strip_prefix("sync_url=") {
+                s.sync.get_or_insert_default().url = v.to_string();
+            }
+            if let Some(v) = line.strip_prefix("sync_user=") {
+                s.sync.get_or_insert_default().user = v.to_string();
             }
             // A tab cannot be part of a list id or a section name.
             if let Some((list, section)) = line
@@ -86,6 +107,10 @@ impl Settings {
         }
         for ((list, title), count) in &self.repeat_ignored {
             out.push_str(&format!("repeat_ignored={count}\t{list}\t{title}\n"));
+        }
+        if let Some(a) = &self.sync {
+            out.push_str(&format!("sync_service={}\n", a.service));
+            out.push_str(&format!("sync_url={}\nsync_user={}\n", a.url, a.user));
         }
         out
     }
@@ -190,6 +215,11 @@ mod tests {
             folded: [("abc-1", "Back yard = shed"), ("l2", "Attic")]
                 .map(|(l, s)| (l.to_string(), s.to_string()))
                 .into(),
+            sync: Some(SyncAccount {
+                service: "webdav".into(),
+                url: "https://cloud.example.test/dav/Lists =1".into(),
+                user: "river q".into(),
+            }),
         };
         assert_eq!(Settings::from_text(&s.to_text()), s);
         assert_eq!(

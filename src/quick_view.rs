@@ -257,7 +257,7 @@ fn details<'a>(app: &'a App, p: &QuickPreview<'a>) -> Element<'a, Message> {
     if let Some(l) = p.list {
         let probe = &plan::reminders(q, "")[0];
         let lost = l.caps.cannot_keep(probe);
-        if !lost.is_empty() {
+        if !lost.is_empty() && !app.syncing.carries(&l.id) {
             col = col.push(text::caption(fmt::kept_here(&lost)).class(theme::Text::Custom(muted)));
         }
     }

@@ -19,6 +19,7 @@ mod reminder;
 mod settings;
 mod signin;
 mod snoozed;
+mod sync_extras;
 
 use cosmic_ext_log::{debug, error, info, warning};
 use eds::Alerting;
@@ -35,6 +36,7 @@ use handoff::{EAN_NAME, Paths, decide};
 use reminder::Identity;
 use settings::Settings;
 use signin::SignIns;
+use sync_extras::SyncExtras;
 
 /// How often settings and the autostart override are read again.
 const RECHECK: Duration = Duration::from_secs(30);
@@ -105,6 +107,7 @@ struct Control {
     sign_ins: SignIns,
     kept: kept_watch::Watch,
     replies: kept_watch::Replies,
+    sync: SyncExtras,
 }
 
 impl Control {
@@ -316,8 +319,16 @@ impl Control {
             Event::Accounts(accounts) => {
                 self.sign_ins.update(&accounts, Instant::now());
             }
-            Event::Kept(reply) => self.kept.reply(reply),
-            Event::KeptFile => self.kept.changed(),
+            Event::Kept(reply) => {
+                if matches!(&reply, eds_calendar::Reply::Changed(uid) if self.kept.follows(uid)) {
+                    self.sync.soon();
+                }
+                self.kept.reply(reply);
+            }
+            Event::KeptFile => {
+                self.kept.changed();
+                self.sync.file_changed();
+            }
             Event::Call(call) => {
                 let named =
                     |list: &str, uid: &str| call.tasks.iter().any(|(l, u)| l == list && u == uid);
@@ -382,7 +393,7 @@ impl Control {
 
     /// When `on_due` is next to be called.
     fn next_due(&self) -> Option<Instant> {
-        [self.sign_ins.next(), self.kept.due()]
+        [self.sign_ins.next(), self.kept.due(), self.sync.due()]
             .into_iter()
             .flatten()
             .min()
@@ -397,6 +408,7 @@ impl Control {
             // The EDS thread has the settings that say which of them get a card.
             self.eds.send(eds::Command::Due(due));
         }
+        self.sync.tick();
     }
 
     /// Posts the cards of the sign-outs that have lasted.
@@ -430,6 +442,7 @@ impl Control {
                 let mut me = this.borrow_mut();
                 me.evaluate();
                 me.kept.recheck();
+                me.sync.recheck();
                 me.on_due();
                 me.flush();
             },
@@ -619,6 +632,7 @@ fn main() {
     });
     let state_home = home_dir("XDG_STATE_HOME", ".local/state");
     let mut control = Control {
+        sync: SyncExtras::new(extras_path.clone()),
         kept: kept_watch::Watch::new(extras_path, &state_home),
         replies,
         sign_ins: SignIns::load(&state_home),

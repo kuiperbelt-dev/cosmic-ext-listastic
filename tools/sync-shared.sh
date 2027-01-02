@@ -79,6 +79,7 @@ the first from https://github.com/kuiperbelt-dev/cosmic-ext-eds, made by \`tools
 | \`cosmic-ext-eds/anchored\` | the card beside the thing it belongs to | the same | GPL-3.0-or-later |
 | \`search-provider/\` | answers searches over D-Bus, from https://github.com/kuiperbelt-dev/cosmic-ext-jotmark | cosmic-ext-jotmark $PROVIDER_COMMIT | GPL-3.0-or-later |
 | \`cosmic-ext-parts/\` | menus, drawer, sidebar, search box and empty page shared by the apps, its commit in \`SOURCE\` | not synced | GPL-3.0-or-later |
+| \`cosmic-ext-cloud/\`, \`cosmic-ext-cloud-view/\` | sign-in, keyring, Google Drive, WebDAV and their part of the window, their commit in \`SOURCE\` | not synced | GPL-3.0-or-later |
 | \`iced_graphics/\` | libcosmic's renderer crate with two changes, see its \`PATCH.md\` | not synced | MIT |
 
 The time zone table in \`cosmic-ext-eds/eds-calendar/src/winzones.rs\` comes from Unicode CLDR

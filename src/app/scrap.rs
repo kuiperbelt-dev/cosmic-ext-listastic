@@ -1,10 +1,10 @@
 //! The window's answers about its reminders to other apps (see `crate::scrap`).
 
+use cosmic_ext_parts::transfer::Load;
 use scrap_core::Fault;
 
 use super::*;
 use crate::scrap::{self, Answer, Ask, Msg, Question};
-use crate::view::drag_out::Load;
 use crate::worker::{Output, What, each};
 
 /// A reminder another app added, until the store has answered.
@@ -246,7 +246,7 @@ impl App {
     }
 
     /// The reminder for another program, in every format it is offered in.
-    fn scrap_copied(&self, uid: &str) -> Option<scrap::Copied> {
+    fn scrap_copied(&self, uid: &str) -> Option<Load> {
         let t = self.task(uid)?;
         let list = self.list_of(&t.list).map_or("", |l| l.name.as_str());
         let mut card = scrap::card(t, list, self.zone);
@@ -256,12 +256,7 @@ impl App {
 
     /// What the reminder being dragged takes along when it leaves the window.
     pub(super) fn drag_load(&self) -> Option<Load> {
-        let uid = &self.drag.as_ref()?.uid;
-        Some(Load {
-            title: self.task(uid)?.title.clone(),
-            content: self.scrap_copied(uid)?,
-            window: self.core.main_window_id()?,
-        })
+        self.scrap_copied(&self.drag.as_ref()?.uid)
     }
 
     pub(super) fn scrap_copy(&mut self, uid: &str) -> Task<Message> {

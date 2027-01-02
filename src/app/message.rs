@@ -212,6 +212,7 @@ pub enum Message {
     DetailClose,
     /// A checked reminder has been in view long enough.
     Leave(u64),
+    Left(u64),
     Delete,
     EditEnter,
     EditDone,
@@ -303,6 +304,7 @@ pub enum Message {
     Copy(String),
     Menu(MenuAction),
     DrawerClose,
+    Sync(super::sync::Msg),
     /// The alert service was started, or could not be had.
     AlertsStarted(eds_calendar::alerts::Service),
     CloseAlertsLine,

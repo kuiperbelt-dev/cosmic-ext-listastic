@@ -229,6 +229,7 @@ mod tests {
             needs_sign_in: false,
             backend: "caldav".into(),
             order: 1,
+            server_id: String::new(),
         }
     }
 

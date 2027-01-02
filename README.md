@@ -65,8 +65,8 @@ You can add and check off reminders from a script too; see `man cosmic-ext-lista
 ## Known limits
 
 - It's tested with Google. Real Microsoft and Nextcloud accounts haven't been tried yet. Keep a copy of lists that matter.
-- Google Tasks stores only the title, notes, date and whether it's done. A time, a repeat and everything else stays on this computer, so your phone won't remind you at that time.
-- Microsoft To Do doesn't store priority, subtasks, flags or sections. Those stay on this computer too.
+- Google Tasks stores only the title, notes, date and whether it's done. A time, a repeat and everything else stays on this computer, or goes to your other computers if you connect Google Drive, Nextcloud or another WebDAV server. Your phone won't remind you at that time.
+- Microsoft To Do doesn't store priority, subtasks, flags or sections. Those are handled the same way.
 - Other apps don't show sections.
 - Subtasks go one level deep.
 - Notifications need COSMIC. On other desktops, Evolution's reminders can show them.
@@ -74,7 +74,9 @@ You can add and check off reminders from a script too; see `man cosmic-ext-lista
 
 ## Privacy and files
 
-Listastic doesn't collect anything and makes no network connections of its own. Your reminders are kept and synced by Evolution Data Server, a part of the system that other apps use too, and it talks to your accounts. Listastic never sees your password.
+Listastic doesn't collect anything. Your reminders are kept and synced by Evolution Data Server, a part of the system that other apps use too, and it talks to your accounts. Listastic never sees your password.
+
+Listastic itself connects to the network only if you connect Google Drive or your own server in its Settings, and then to that service, so that times, repeats, flags and sections are the same on your computers. The file it keeps there holds those, with section names and the titles of repeating reminders.
 
 | Where | What |
 |---|---|

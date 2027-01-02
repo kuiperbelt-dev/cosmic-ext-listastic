@@ -250,6 +250,7 @@ impl App {
             Message::SubtaskAdd => self.add_subtask(),
             Message::DetailClose => self.set_selected(None),
             Message::Leave(wait) => self.leave(wait),
+            Message::Left(wait) => self.left(wait),
             Message::Delete => {
                 if let Some(uid) = self.selected.clone()
                     && !self.slid_under_pointer(&uid)
@@ -265,7 +266,11 @@ impl App {
             }
             // Drawing is all it asks for.
             Message::SignDue => {}
-            Message::Focused => self.set_clock(eds_calendar::clock::from_env()),
+            Message::Focused => {
+                self.set_clock(eds_calendar::clock::from_env());
+                self.syncing.focused();
+            }
+            Message::Sync(msg) => return self.sync_message(msg),
             Message::Tick => {
                 self.now = crate::now();
                 let settings = self.drawer == Some(Drawer::Settings);

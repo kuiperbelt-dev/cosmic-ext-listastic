@@ -206,6 +206,11 @@ impl Watch {
         }
     }
 
+    /// Whether this task list is one followed here.
+    pub fn follows(&self, uid: &str) -> bool {
+        self.lists.iter().any(|s| s.uid == uid)
+    }
+
     /// Something changed: read after it has settled.
     pub fn changed(&mut self) {
         if self.worker.is_some() {
@@ -259,7 +264,7 @@ impl Watch {
                 }
                 self.save();
             }
-            Reply::Changed(uid) if self.lists.iter().any(|s| s.uid == uid) => self.changed(),
+            Reply::Changed(uid) if self.follows(&uid) => self.changed(),
             Reply::SourcesChanged => self.list_sources(),
             _ => {}
         }

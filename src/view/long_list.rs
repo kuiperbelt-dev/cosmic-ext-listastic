@@ -40,13 +40,16 @@ pub struct Line {
     pub shape: u32,
     /// The pointer resting on it holds the list in place when reminders arrive.
     pub holds: bool,
+    /// It is folding away: its height is its own, and says nothing about other lines of its shape.
+    pub folding: bool,
 }
 
 /// The heights the lines had when last laid out, at one width.
 #[derive(Default)]
 struct Heights {
     width: f32,
-    lines: HashMap<String, (u32, f32)>,
+    /// Of each line, with the shape it had unless it was folding.
+    lines: HashMap<String, (Option<u32>, f32)>,
     shapes: HashMap<u32, f32>,
 }
 
@@ -62,7 +65,7 @@ impl Heights {
 
     fn of(&self, line: &Line) -> f32 {
         match self.lines.get(&line.key) {
-            Some((shape, h)) if *shape == line.shape => *h,
+            Some((shape, h)) if line.folding || *shape == Some(line.shape) => *h,
             _ => self.shapes.get(&line.shape).copied().unwrap_or(GUESS),
         }
     }
@@ -70,8 +73,12 @@ impl Heights {
     /// Takes the height a line was laid out with. Returns whether it was taken to be another.
     fn learn(&mut self, line: &Line, height: f32) -> bool {
         let wrong = (self.of(line) - height).abs() > 0.01;
-        self.lines.insert(line.key.clone(), (line.shape, height));
-        self.shapes.insert(line.shape, height);
+        // What a folding line measured is not its height once it is open again.
+        let shape = (!line.folding).then_some(line.shape);
+        self.lines.insert(line.key.clone(), (shape, height));
+        if !line.folding {
+            self.shapes.insert(line.shape, height);
+        }
         wrong
     }
 

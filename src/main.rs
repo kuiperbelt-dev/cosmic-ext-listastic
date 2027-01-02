@@ -12,12 +12,13 @@ const USAGE: &str = "usage: cosmic-ext-listastic [--demo | --files] [--quick TEX
        cosmic-ext-listastic [--demo | --files] --show-due SOURCE UID [SOURCE UID]...
        cosmic-ext-listastic [--demo | --files] open-reminder ID | search WORD...
        cosmic-ext-listastic search-provider
+       cosmic-ext-listastic --sync-extras
        cosmic-ext-listastic --version | --help";
 
 /// Names the program in the log. A version or help request, a command line task and the window of
 /// due reminders are brief.
 fn start_log() {
-    const BRIEF: [&str; 8] = [
+    const BRIEF: [&str; 9] = [
         "--version",
         "-V",
         "--help",
@@ -26,6 +27,7 @@ fn start_log() {
         "--preview",
         "--today",
         "--done",
+        "--sync-extras",
     ];
     let brief = std::env::args_os()
         .skip(1)
@@ -48,6 +50,9 @@ fn main() {
         std::process::exit(cosmic_ext_listastic::searching::run());
     }
     cosmic_ext_listastic::take_over();
+    if std::env::args_os().skip(1).eq(["--sync-extras"]) {
+        std::process::exit(cosmic_ext_listastic::exchange::run());
+    }
     let args: Vec<String> = match std::env::args_os()
         .skip(1)
         .map(|a| a.into_string())
@@ -126,6 +131,7 @@ fn main() {
                 .min_width(360.0)
                 .min_height(420.0),
         );
+    cosmic_ext_parts::motion::follow_preference();
     if let Err(e) = cosmic::app::run_single_instance::<App>(settings, flags) {
         window_failed(&e);
         std::process::exit(1);

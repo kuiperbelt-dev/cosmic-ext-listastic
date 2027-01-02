@@ -1,6 +1,6 @@
 [package]
 name = "cosmic-ext-listastic"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Reminders and to-do app for the COSMIC desktop"
@@ -23,6 +23,9 @@ scrap-core = { path = "vendor/scrap-core", default-features = false }
 cosmic-ext-parts = { path = "vendor/cosmic-ext-parts" }
 # Answers other apps' searches over D-Bus.
 search-provider = { path = "vendor/search-provider" }
+# The kept fields go between computers through a file in the person's Google Drive or on their server.
+cosmic-ext-cloud = { path = "vendor/cosmic-ext-cloud" }
+cosmic-ext-cloud-view = { path = "vendor/cosmic-ext-cloud-view" }
 # Takes along what goes by the ID of the releases before.
 cosmic-ext-new-id = { path = "vendor/cosmic-ext-parts/new-id" }
 # Lines for the system log.
@@ -53,6 +56,11 @@ rig = ["eds-calendar/rig"]
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt"] }
+# What the pretend Drive and WebDAV server of `cosmic-ext-cloud` need.
+base64 = "0.22"
+md-5 = "0.11"
+percent-encoding = "2"
+sha2 = "0.10"
 
 [[test]]
 name = "dates_rig"

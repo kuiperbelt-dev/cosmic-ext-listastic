@@ -93,7 +93,7 @@ fn parse_tasks(
 
 /// What the list keeps. A test names the lists to treat as Google's in `LISTASTIC_DATE_ONLY`, by source UID and
 /// separated by commas, as no private server stands in for Google.
-fn caps_of(source: &Source, writable: bool) -> Caps {
+pub(crate) fn caps_of(source: &Source, writable: bool) -> Caps {
     let test = std::env::var("LISTASTIC_DATE_ONLY").unwrap_or_default();
     if test.split(',').any(|uid| uid == source.uid) {
         let caps = Caps::DATE_ONLY;
@@ -1363,6 +1363,7 @@ mod tests {
             needs_sign_in: false,
             backend: "local".into(),
             order: 0,
+            server_id: String::new(),
         }
     }
 
@@ -1434,6 +1435,7 @@ mod tests {
             provider: String::new(),
             status: String::new(),
             order: 0,
+            server_id: String::new(),
         }]);
         m.change_extras(|x| {
             let mut bins = Task::new("Bins");

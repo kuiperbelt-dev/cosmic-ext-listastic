@@ -6,6 +6,7 @@ use crate::app::{RowAction, Silence, window_line};
 use crate::keys::{Command, Group};
 use account_bar::slots;
 use cosmic::widget::menu::{Item, KeyBind};
+use cosmic_ext_parts::motion::{self, Fold};
 use cosmic_ext_parts::named::alone;
 use std::collections::HashMap;
 
@@ -336,18 +337,69 @@ impl Part {
     }
 }
 
+/// A line of the list: what it is, and how it stands.
+#[derive(Clone, Copy)]
+struct Placed {
+    part: Part,
+    /// It begins a section below another, which has a gap above it.
+    gap: bool,
+    fold: Fold,
+    gap_fold: Fold,
+}
+
+/// The one of two folds that ends last.
+fn later(a: Fold, b: Fold) -> Fold {
+    match (a, b) {
+        (Fold::Closing(x), Fold::Closing(y)) => Fold::Closing(x.max(y)),
+        (Fold::Open, _) => b,
+        _ => a,
+    }
+}
+
+/// How a section as a whole stands: it folds away with its rows when nothing of it is to be left. A named section of
+/// a list stays, empty.
+fn section_fold(app: &App, s: &Section) -> Fold {
+    if named_section(app, s).is_some() || app.section_is_folded(&s.key) {
+        return Fold::Open;
+    }
+    let mut all = Fold::Open;
+    for r in &s.rows {
+        match app.fold_of(&app.tasks[r.index]) {
+            Fold::Open => return Fold::Open,
+            fold => all = later(all, fold),
+        }
+    }
+    all
+}
+
 /// The sections as the lines of one long list.
 fn lines(app: &App, secs: Vec<Section>, show_list: bool) -> Element<'_, Message> {
     let sp = theme::spacing();
     let progress = smart::subtasks(&app.tasks);
-    // Each with whether it begins a section below another, which has a gap above it.
-    let mut parts: Vec<(Part, bool)> = Vec::new();
+    let mut parts: Vec<Placed> = Vec::new();
     let mut lines: Vec<Line> = Vec::new();
-    let mut add = |part: Part, key: String, bits: &[bool]| {
+    // Since when every line so far has been folding away.
+    let mut gone_above: Option<Fold> = None;
+    let mut add = |part: Part, key: String, bits: &[bool], fold: Fold, section: Fold| {
         let gap = parts
             .last()
-            .is_some_and(|(p, _)| p.section() != part.section());
-        parts.push((part, gap));
+            .is_some_and(|p| p.part.section() != part.section());
+        // The gap goes with a section that goes, and with all that is above it.
+        let gap_fold = match gone_above {
+            Some(above) if section == Fold::Open => above,
+            _ => section,
+        };
+        gone_above = match (parts.is_empty(), gone_above) {
+            (true, _) => (fold != Fold::Open).then_some(fold),
+            (false, Some(above)) if fold != Fold::Open => Some(later(above, fold)),
+            _ => None,
+        };
+        parts.push(Placed {
+            part,
+            gap,
+            fold,
+            gap_fold,
+        });
         let kind = match part {
             Part::Heading(_) => 0,
             Part::NoRows(_) => 1,
@@ -359,9 +411,11 @@ fn lines(app: &App, secs: Vec<Section>, show_list: bool) -> Element<'_, Message>
                 .iter()
                 .fold(kind << 1 | u32::from(gap), |v, b| v << 1 | u32::from(*b)),
             holds: matches!(part, Part::Row(..)),
+            folding: fold != Fold::Open || gap && gap_fold != Fold::Open,
         });
     };
     for (n, s) in secs.iter().enumerate() {
+        let section = section_fold(app, s);
         if section_title(&s.key, app).is_some() {
             let editing = app.section_edit.is_some();
             let folded = app.section_is_folded(&s.key);
@@ -369,13 +423,16 @@ fn lines(app: &App, secs: Vec<Section>, show_list: bool) -> Element<'_, Message>
                 Part::Heading(n),
                 format!("section {:?}", s.key),
                 &[editing, folded],
+                section,
+                section,
             );
         }
         if app.section_is_folded(&s.key) {
             continue;
         }
         if s.rows.is_empty() && named_section(app, s).is_some() {
-            add(Part::NoRows(n), format!("none {:?}", s.key), &[]);
+            let key = format!("none {:?}", s.key);
+            add(Part::NoRows(n), key, &[], Fold::Open, section);
         }
         for (i, r) in s.rows.iter().enumerate() {
             let t = &app.tasks[r.index];
@@ -388,7 +445,8 @@ fn lines(app: &App, secs: Vec<Section>, show_list: bool) -> Element<'_, Message>
                 app.snoozed_until(t).is_some(),
             ];
             // Two lists can hold a reminder of the same UID.
-            add(Part::Row(n, i), format!("{} {}", t.list, t.uid), &bits);
+            let key = format!("{} {}", t.list, t.uid);
+            add(Part::Row(n, i), key, &bits, app.fold_of(t), section);
         }
     }
     let row_key = |uid: &Option<String>| {
@@ -403,17 +461,26 @@ fn lines(app: &App, secs: Vec<Section>, show_list: bool) -> Element<'_, Message>
     LongList::new(
         lines,
         move |line| {
-            let (part, gap) = parts[line];
+            let Placed {
+                part,
+                gap,
+                fold,
+                gap_fold,
+            } = parts[line];
             let content = match part {
                 Part::Heading(n) => section_heading(app, &secs[n]),
                 Part::NoRows(n) => section_empty(app, &secs[n]),
                 Part::Row(n, i) => section_row(app, &secs[n], i, show_list, &progress),
             };
-            if gap {
-                container(content).padding([sp.space_xs, 0, 0, 0]).into()
-            } else {
-                content
-            }
+            let above = if gap { f32::from(sp.space_xs) } else { 0.0 };
+            // Always the same two parts, so what a row remembers stays its own while it folds.
+            column::with_capacity(2)
+                .push(motion::fold(
+                    widget::space::vertical().height(Length::Fixed(above)),
+                    gap_fold,
+                ))
+                .push(motion::fold(content, fold))
+                .into()
         },
         [sp.space_s, sp.space_xs, sp.space_s, 0],
     )
@@ -678,7 +745,7 @@ fn task_row<'a>(
         .then(|| icon::from_name("mail-flag-symbolic").size(16));
     // The list is one Tab stop: its keys act on the selected row, so no row or circle is a stop of its own.
     let check = skip_tab(
-        button::custom(check_circle(color, t.done))
+        button::custom(check_circle(color, app.check_of(t)))
             .padding(sp.space_xxs)
             .class(theme::Button::Text)
             .on_press_maybe((!app.task_locked(&t.uid)).then(|| Message::Check(t.uid.clone()))),

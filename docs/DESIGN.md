@@ -238,5 +238,8 @@ window stays usable and puts back what was not stored.
 `LISTASTIC_DATE_ONLY=UID,...` takes those lists for ones that keep what Google Tasks keeps, as no private server stands
 in for Google (`tools/repeat-check.py`).
 
+In a debug build, `LISTASTIC_TEST_GOOGLE=http://127.0.0.1:PORT` sends the token and Drive calls to a pretend Drive,
+and the lists named in `LISTASTIC_DATE_ONLY` then take part in the exchange under made-up server ids.
+
 `--demo` shows made-up lists in memory. `LISTASTIC_NOW=2026-12-21T08:00` freezes the clock, `LISTASTIC_DATA_DIR`
 moves the data folder, `LISTASTIC_SCENE` (today, list-detail, quick-add, quick-add-google) sets up a screenshot.
