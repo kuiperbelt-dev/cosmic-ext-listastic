@@ -50,8 +50,14 @@ jobs:
           scripts/gen-third-party.py --check
           (cd vendor/cosmic-ext-eds && scripts/gen-third-party.py --check)
 
+      # Google sign-in needs the app's own client. Without it the package would offer no Google Drive.
       - name: Build the .deb packages
-        run: tools/build-deb.sh
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          [ -n "$GOOGLE_CLIENT_ID" ] && [ -n "$GOOGLE_CLIENT_SECRET" ] || { echo "::error::the Google client is not set"; exit 1; }
+          tools/build-deb.sh
 
       - name: Lintian
         run: |
