@@ -1,33 +1,29 @@
-<img src="res/dev.kuiperbelt.Listastic.svg" alt="" width="96" align="right">
+<img src="https://raw.githubusercontent.com/kuiperbelt-dev/cosmic-ext-listastic/main/res/dev.kuiperbelt.Listastic.svg" alt="" width="96" align="right">
 
 # Listastic
 
 To-do lists and reminders. Works with your Google, Microsoft and Nextcloud task lists, or only on this computer, and understands dates as you type them.
 
-[Manual](docs/MANUAL.md) · [kuiperbelt.dev/listastic](https://kuiperbelt.dev/listastic/) · [What's new](CHANGELOG.md)
+[Manual](https://github.com/kuiperbelt-dev/cosmic-ext-listastic/blob/main/docs/MANUAL.md) · [kuiperbelt.dev/listastic](https://kuiperbelt.dev/listastic/) · [What's new](https://github.com/kuiperbelt-dev/cosmic-ext-listastic/blob/main/CHANGELOG.md)
 
-![The Today view with reminders grouped by time of day](docs/images/today.png)
+![The Today view with reminders grouped by time of day](https://raw.githubusercontent.com/kuiperbelt-dev/cosmic-ext-listastic/main/docs/images/today.png)
 
 Copy a reminder and paste it into a [Jotmark](https://github.com/kuiperbelt-dev/cosmic-ext-jotmark) note: it stays live, so you can check it off there or here.
 
 ## Install
 
-Add my package source once, and you get updates with the rest of your system:
+For Pop!_OS, Ubuntu 24.04 or newer, Debian 13, and Fedora 44 and 45, on 64-bit Intel and AMD processors. Listastic is made for COSMIC. `cosmic-ext-alerts` is what shows the notifications.
+
+On Pop!_OS, Ubuntu and Debian, add my package source once, and you get updates with the rest of your system:
 
 ```sh
-curl -LO https://apt.kuiperbelt.dev/kuiperbelt-archive.deb
+wget https://apt.kuiperbelt.dev/kuiperbelt-archive.deb
 sudo apt install ./kuiperbelt-archive.deb
 sudo apt update
 sudo apt install cosmic-ext-listastic cosmic-ext-alerts
 ```
 
 After that all my apps are in COSMIC Store too.
-
-If you'd rather not add it, download both `.deb` files from the [releases page](https://github.com/kuiperbelt-dev/cosmic-ext-listastic/releases), open a terminal in the folder they're in, and run:
-
-```sh
-sudo apt install ./cosmic-ext-listastic_*_amd64.deb ./cosmic-ext-alerts_*_amd64.deb
-```
 
 On Fedora:
 
@@ -37,7 +33,7 @@ sudo curl -Lo /etc/yum.repos.d/kuiperbelt.repo \
 sudo dnf install cosmic-ext-listastic cosmic-ext-alerts
 ```
 
-It's for Pop!_OS, Ubuntu 24.04 or newer, Debian 13, and Fedora 44 and 45, on 64-bit Intel and AMD processors. Listastic is made for COSMIC. `cosmic-ext-alerts` is what shows the notifications.
+To install without the package source, download both `.deb` files from the [releases page](https://github.com/kuiperbelt-dev/cosmic-ext-listastic/releases), open a terminal in that folder and run `sudo apt install ./cosmic-ext-listastic_*_amd64.deb ./cosmic-ext-alerts_*_amd64.deb`. The Fedora `.rpm` is on the same page.
 
 For Microsoft 365 lists on Ubuntu 24.04, also install `evolution-ews`.
 
@@ -102,17 +98,15 @@ sudo just install
 
 The last line builds the notifications. They come from [cosmic-ext-eds](https://github.com/kuiperbelt-dev/cosmic-ext-eds), and `vendor/` has a copy, so change them there.
 
-`tools/build-deb.sh` makes both packages. Run it on Ubuntu 24.04 with Rust installed; it gets the rest with `apt`.
-
 ## Feedback and contributing
 
 My apps don't phone home, so I only know what you tell me. What broke, what's missing, what gets on your nerves? [Send feedback](https://kuiperbelt.dev/feedback/) or open an [issue](https://github.com/kuiperbelt-dev/cosmic-ext-listastic/issues). Tell me if you like something, too.
 
-If you like to tinker, it's all here. Take Listastic apart, build your own version, send me a pull request. [docs/DESIGN.md](docs/DESIGN.md) explains how it works inside.
+If you like to tinker, it's all here. Take Listastic apart, build your own version, send me a pull request. [docs/DESIGN.md](https://github.com/kuiperbelt-dev/cosmic-ext-listastic/blob/main/docs/DESIGN.md) explains how it works inside.
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). The package includes some GPL-3.0-only code from COSMIC, so the package as a whole is GPL-3.0. [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) lists everything built into it.
+[GPL-3.0-or-later](https://github.com/kuiperbelt-dev/cosmic-ext-listastic/blob/main/LICENSE). The package includes some GPL-3.0-only code from COSMIC, so the package as a whole is GPL-3.0. [THIRD-PARTY-LICENSES.md](https://github.com/kuiperbelt-dev/cosmic-ext-listastic/blob/main/THIRD-PARTY-LICENSES.md) lists everything built into it.
 
 COSMIC is a trademark of System76, Inc. Listastic is an independent project and is not affiliated with or endorsed by System76.
 
